@@ -57,11 +57,30 @@ My-Smart-Store/
 │       ├── SorterView.tsx      # ماسح فرز الطلبيات بالكاميرا والباركود
 │       └── SettingsView.tsx    # ربط واتساب QR + أسعار الصرف + Gemini API
 ├── shein-chrome-extension/     # إضافة Google Chrome لالتقاط السعر الأحمر من شي إن
+├── scripts/                    # سكربتات المزامنة، تحليل محادثات واتساب، والنسخ الاحتياطي
+│   ├── sync-to-github.ps1      # فحص وبناء ورفع فوري لـ GitHub (ويندوز)
+│   ├── sync-to-github.sh       # فحص وبناء ورفع فوري لـ GitHub (لينكس/ماك/Codespaces)
+│   ├── import-whatsapp-chat.mjs# محلل محلي لملفات محادثات واتساب المصدّرة (.txt)
+│   └── wpd-whatsapp-backup.ps1 # نسخ احتياطي آمن بوضع القراءة فقط عبر USB/WPD
+├── docs/PROJECT_CONTEXT.md     # سياق المشروع وخارطة التطوير للمرحلة القادمة
+├── AGENTS.md                   # قواعد المشروع والبرمجة للذكاء الاصطناعي والمطورين
+├── .devcontainer/              # إعداد GitHub Codespaces للتطوير من المتصفح من أي مكان
+├── .github/workflows/          # نشر تلقائي لـ GitHub Pages + فحص CI عند كل Push
+├── Dockerfile & render.yaml    # نشر سحابي جاهز لتشغيل البوت 24/7 على Render/Railway
 ├── chat-samples/               # مجلد محلي لعينات محادثات واتساب المصدّرة (مستثنى من Git)
 ├── تشغيل_متجري_الذكي.bat       # ملف التشغيل السريع على ويندوز بنقرة مزدوجة
 ├── .env.example                # مثال لمتغيرات البيئة الاختيارية
 └── package.json
 ```
+
+---
+
+## 🌍 التطوير والتشغيل من أي مكان (بدون الاعتماد على جهاز واحد)
+
+- **من المتصفح مباشرة عبر GitHub Codespaces:** من صفحة المستودع اضغط **Code ← Codespaces ← Create codespace on main**؛ ستتجهز بيئة Node.js 24 تلقائياً ويفتح التطبيق على المنفذ `3456`.
+- **رفع التعديلات مباشرة إلى GitHub:** شغّل `npm run sync` (على ويندوز) أو `bash scripts/sync-to-github.sh "وصف التعديل"` (على Codespaces/لينكس/ماك).
+- **النشر السحابي 24/7 (مع ربط واتساب دائم):** اربط المستودع بمنصة **Render.com** عبر ملف `render.yaml` المرفق (مع قرص تخزين دائم `/app/data`).
+- **قواعد المشروع وخارطة التطوير:** راجع [`AGENTS.md`](./AGENTS.md) و[`docs/PROJECT_CONTEXT.md`](./docs/PROJECT_CONTEXT.md).
 
 ---
 

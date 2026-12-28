@@ -1,0 +1,24 @@
+{
+  "name": "My Smart Store (متجري الذكي)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24",
+  "postCreateCommand": "npm install && npm run build",
+  "forwardPorts": [3456, 5173],
+  "portsAttributes": {
+    "3456": {
+      "label": "My Smart Store App",
+      "onAutoForward": "openPreview"
+    },
+    "5173": {
+      "label": "Vite Dev Server",
+      "onAutoForward": "notify"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "bradlc.vscode-tailwindcss"
+      ]
+    }
+  }
+}
