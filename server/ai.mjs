@@ -1,0 +1,485 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { GoogleGenAI } from '@google/genai';
+import { db, getSettings, getCustomerSummary, getActiveBatch, UPLOADS_DIR } from './db.mjs';
+import { calculateSheinPricing, buildQuoteReplyAr, buildInvoiceTextAr, formatDualPrice } from './pricing.mjs';
+import { extractSheinLinksAndSku, lookupSheinProduct } from './shein.mjs';
+
+const CONFIRM_REGEX = /(اعتمد|أعتمد|اضيف|أضيف|ضيفي|سجلي|احجزي|خذيه|اطلبي|أطلبي|ابغى هذا|أبغى هذا|اريده|أريده|موافقة|تمام ضيفي|تم اعتمد)/i;
+const BALANCE_REGEX = /(كم حساب|كم الاجمال|كم الإجمال|فاتورت|الفاتور|كم علي|كم الباقي|كم المتبقي|حسابي)/i;
+const STATUS_REGEX = /(وين طلب|فين طلب|متى توصل|متى يوصل|وصلت طلب|حالة الطلب|شحنتي)/i;
+const SIZE_REGEX = /(?:مقاس|size|سايز)?\s*\b(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL|0XL|1XL|35|36|37|38|39|40|41|42|43|44|سمول|ميديم|لارج|اكس لارج|فري سايز)\b/i;
+const COLOR_REGEX = /(أسود|اسود|أبيض|ابيض|بيج|وردي|زهري|أحمر|احمر|كحلي|أزرق|ازرق|أخضر|اخضر|بني|رمادي|ذهبي|فضي|موف|بنفسجي|أصفر|اصفر|عنابي|سماوي)/i;
+const QTY_REGEX = /(?:عدد|حبتين|قطعتين|كمية)\s*(\d+)|(\d+)\s*(?:حبة|حبات|قطع|قطعة)/i;
+
+function extractAttributesLocal(text = '') {
+  const sizeMatch = text.match(SIZE_REGEX);
+  const colorMatch = text.match(COLOR_REGEX);
+  let quantity = 1;
+  if (/حبتين|قطعتين|اثنتين|ثنتين/.test(text)) quantity = 2;
+  else if (/ثلاث|3\s*(حبات|قطع)/.test(text)) quantity = 3;
+  else {
+    const qm = text.match(QTY_REGEX);
+    if (qm) quantity = Math.max(1, Number(qm[1] || qm[2] || 1));
+  }
+  return {
+    size: sizeMatch ? sizeMatch[1].toUpperCase() : '',
+    color: colorMatch ? colorMatch[1] : '',
+    quantity,
+  };
+}
+
+function matchCatalogLocal(text = '') {
+  const items = db.prepare('SELECT * FROM catalog_items WHERE in_stock = 1').all();
+  const normalized = text.toLowerCase();
+  let best = null;
+  let bestScore = 0;
+
+  for (const item of items) {
+    let score = 0;
+    if (item.sku && normalized.includes(item.sku.toLowerCase())) score += 10;
+    const words = `${item.title} ${item.keywords} ${item.category}`
+      .toLowerCase()
+      .split(/[\s,،.\-\/]+/)
+      .filter((w) => w.length >= 3);
+    for (const w of words) {
+      if (normalized.includes(w)) score += 2;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+  return bestScore >= 2 ? best : null;
+}
+
+async function analyzeWithGemini({ apiKey, model, customer, text, imageLocalPath, catalogItems, recentMessages }) {
+  const ai = new GoogleGenAI({ apiKey });
+
+  const catalogSummary = catalogItems
+    .slice(0, 40)
+    .map((c) => `[ID:${c.id}] ${c.title} | كود:${c.sku} | مورد:${c.supplier_name} | بيع:${c.sell_sar}ر.س / ${c.sell_yer}ر.ي`)
+    .join('\n');
+
+  const historyText = recentMessages
+    .slice(-6)
+    .map((m) => `${m.direction === 'in' ? 'الزبونة' : 'المتجر'}: ${m.body || '[صورة]'}`)
+    .join('\n');
+
+  const systemInstruction = `أنتِ مساعدة ذكية لتطبيق «متجري الذكي» للتسوق عبر واتساب في اليمن/السعودية.
+مهمتك تحليل رسائل وصور الزبونات بدقة وإرجاع JSON منظم فقط:
+- إذا أرسلت الزبونة صورة من موقع SHEIN (شي إن): استخرجي اسم المنتج، كود SKU إن ظهر، السعر الأحمر بعد الخصم (visible_red_price) والسعر الأصلي (visible_original_price) والعملة (SAR أو USD)، المقاس، واللون.
+- إذا كانت الصورة أو الرسالة تطابق منتجاً من كتالوج التجار المحليين أدناه، حددي matched_catalog_id.
+- إذا أكدت الزبونة الطلب (مثل: اعتمدي، أضيفيه، خذيه، سجلي لي مقاس M)، اجعلي intent = "confirm_order".
+- إذا سألت عن حسابها أو الفاتورة أو المتبقي، اجعلي intent = "check_balance".
+- إذا سألت عن حالة طلبيتها أو وصولها، اجعلي intent = "order_status".
+- اكتبي رداً عربياً لطيفاً ومختصراً باللهجة العربية الدافئة في reply_ar.
+
+كتالوج التجار المحليين الحالي:
+${catalogSummary || '(لا توجد منتجات محلية بعد)'}
+
+آخر رسائل المحادثة مع الزبونة (${customer.name}):
+${historyText || '(بداية المحادثة)'}`;
+
+  const inputParts = [
+    {
+      type: 'text',
+      text: `رسالة الزبونة الحالية: ${text || '(أرسلت صورة بدون نص)'}`,
+    },
+  ];
+
+  if (imageLocalPath && fs.existsSync(imageLocalPath)) {
+    const ext = path.extname(imageLocalPath).toLowerCase();
+    const mimeType =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const b64 = fs.readFileSync(imageLocalPath).toString('base64');
+    inputParts.push({
+      type: 'image',
+      data: b64,
+      mime_type: mimeType,
+    });
+  }
+
+  const schema = {
+    type: 'object',
+    properties: {
+      intent: {
+        type: 'string',
+        enum: ['price_inquiry', 'confirm_order', 'check_balance', 'order_status', 'general_chat', 'needs_human'],
+      },
+      source_type: { type: 'string', enum: ['shein', 'supplier', 'unknown'] },
+      product_title: { type: 'string' },
+      sku: { type: 'string' },
+      visible_red_price: { type: 'number' },
+      visible_original_price: { type: 'number' },
+      visible_currency: { type: 'string', enum: ['SAR', 'USD', 'YER', 'UNKNOWN'] },
+      size: { type: 'string' },
+      color: { type: 'string' },
+      quantity: { type: 'integer' },
+      matched_catalog_id: { type: 'integer' },
+      reply_ar: { type: 'string' },
+    },
+    required: ['intent', 'source_type', 'reply_ar'],
+  };
+
+  const interaction = await ai.interactions.create({
+    model: model || 'gemini-helium',
+    system_instruction: systemInstruction,
+    input: inputParts,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+  });
+
+  const rawText = interaction.output_text || '{}';
+  return JSON.parse(rawText);
+}
+
+/**
+ * Full multimodal customer message pipeline:
+ * 1) Understands text, image, SHEIN link, SKU, catalog product, confirmation, or balance query.
+ * 2) Uses Gemini Interactions API if API key is set; otherwise uses smart local Arabic engine.
+ * 3) Auto-quotes or auto-adds confirmed item to customer's cart when appropriate.
+ * 4) Returns { analysis, replyText, createdItem, quotedItem } for auto-send or wife approval!
+ */
+export async function processCustomerMessage({ customer, body = '', mediaUrl = '', mediaType = 'text' }) {
+  const settings = getSettings();
+  const text = (body || '').trim();
+  const sheinExtracted = extractSheinLinksAndSku(text);
+  const localAttrs = extractAttributesLocal(text);
+  const catalogItems = db.prepare('SELECT * FROM catalog_items WHERE in_stock = 1').all();
+  const recentMessages = db
+    .prepare('SELECT * FROM messages WHERE customer_id = ? ORDER BY id DESC LIMIT 8')
+    .all(customer.id)
+    .reverse();
+
+  let geminiResult = null;
+  let usedGemini = false;
+  const imageLocalPath =
+    mediaType === 'image' && mediaUrl
+      ? path.join(UPLOADS_DIR, path.basename(mediaUrl))
+      : '';
+
+  // 1. Try Gemini Vision / Multimodal AI if key is configured
+  if (settings.gemini_api_key && settings.gemini_api_key.trim().length > 10) {
+    try {
+      geminiResult = await analyzeWithGemini({
+        apiKey: settings.gemini_api_key.trim(),
+        model: settings.gemini_model || 'gemini-helium',
+        customer,
+        text,
+        imageLocalPath,
+        catalogItems,
+        recentMessages,
+      });
+      usedGemini = true;
+    } catch (err) {
+      console.error('[AI] Gemini call failed, falling back to local engine:', err.message);
+    }
+  }
+
+  // 2. Determine intent (Gemini or smart local fallback)
+  let intent = geminiResult?.intent || 'general_chat';
+  if (!usedGemini) {
+    if (BALANCE_REGEX.test(text)) intent = 'check_balance';
+    else if (STATUS_REGEX.test(text)) intent = 'order_status';
+    else if (CONFIRM_REGEX.test(text)) intent = 'confirm_order';
+    else if (sheinExtracted.primaryUrl || sheinExtracted.sku || mediaType === 'image' || matchCatalogLocal(text)) {
+      intent = 'price_inquiry';
+    }
+  }
+
+  const size = geminiResult?.size || localAttrs.size;
+  const color = geminiResult?.color || localAttrs.color;
+  const quantity = Math.max(1, Number(geminiResult?.quantity || localAttrs.quantity || 1));
+
+  // Case A: Customer asks for balance / invoice
+  if (intent === 'check_balance') {
+    const summary = getCustomerSummary(customer.id);
+    const replyText = buildInvoiceTextAr(summary, settings.store_name);
+    return {
+      usedGemini,
+      analysis: { intent: 'check_balance', ...geminiResult },
+      replyText,
+      createdItem: null,
+    };
+  }
+
+  // Case B: Customer asks for order status
+  if (intent === 'order_status') {
+    const summary = getCustomerSummary(customer.id);
+    const active = (summary.items || []).filter((i) => i.status !== 'quoted' && i.status !== 'cancelled');
+    const statusLabels = {
+      confirmed: 'مؤكد (بانتظار رفع الدفعة)',
+      ordered: 'تم طلبه بنجاح',
+      shipping: 'في الطريق (قيد الشحن)',
+      arrived: 'وصلت الشحنة (جاري الفرز)',
+      sorted: 'تم الفرز وجاهز للاستلام ✅',
+      delivered: 'تم التسليم',
+    };
+    let replyText = `أهلاً بكِ يا ${customer.name} 🌸\n`;
+    if (active.length === 0) {
+      replyText += 'لا توجد لديكِ طلبات مؤكدة حالياً. أرسلي صورة أو رابط أي منتج وسنحسبه لكِ فوراً!';
+    } else {
+      replyText += `📦 حالة طلباتك (كيس رقم #${customer.bag_number}):\n`;
+      active.slice(0, 10).forEach((it, idx) => {
+        replyText += `${idx + 1}. ${it.title} — *${statusLabels[it.status] || it.status}*\n`;
+      });
+      replyText += `\n💳 المتبقي: *${formatDualPrice(summary.totals.remaining_sar, summary.totals.remaining_yer, settings)}*`;
+    }
+    return { usedGemini, analysis: { intent: 'order_status', ...geminiResult }, replyText, createdItem: null };
+  }
+
+  // Case C: Customer confirms adding the last quoted item (or explicitly confirms an item in this message)
+  if (intent === 'confirm_order') {
+    const lastQuoted = db
+      .prepare("SELECT * FROM order_items WHERE customer_id = ? AND status = 'quoted' ORDER BY id DESC LIMIT 1")
+      .get(customer.id);
+
+    if (lastQuoted) {
+      const finalSize = size || lastQuoted.size;
+      const finalColor = color || lastQuoted.color;
+      const finalQty = quantity > 1 ? quantity : lastQuoted.quantity;
+      const batch = getActiveBatch(lastQuoted.source_type, lastQuoted.supplier_name);
+      const totalSar = Number((lastQuoted.unit_sell_sar * finalQty).toFixed(2));
+      const totalYer = Math.round(lastQuoted.unit_sell_yer * finalQty);
+
+      db.prepare(`
+        UPDATE order_items
+        SET status = 'confirmed', batch_id = ?, size = ?, color = ?, quantity = ?, total_sell_sar = ?, total_sell_yer = ?
+        WHERE id = ?
+      `).run(batch.id, finalSize, finalColor, finalQty, totalSar, totalYer, lastQuoted.id);
+
+      const updatedItem = db.prepare('SELECT * FROM order_items WHERE id = ?').get(lastQuoted.id);
+      const summary = getCustomerSummary(customer.id);
+      const replyText = [
+        `تم اعتماد وإضافة الطلب إلى سلتك بنجاح يا ${customer.name} ✅🌸`,
+        `🛍️ ${updatedItem.title}${finalSize ? ` | مقاس: ${finalSize}` : ''}${finalColor ? ` | لون: ${finalColor}` : ''}`,
+        `💵 سعر القطعة: *${formatDualPrice(updatedItem.total_sell_sar, updatedItem.total_sell_yer, settings)}*`,
+        `🧾 إجمالي سلتك الآن (${summary.totals.confirmed_count} قطع): *${formatDualPrice(summary.totals.total_sar, summary.totals.total_yer, settings)}*`,
+        `🔖 رقم كيسك في الفرز: *#${customer.bag_number}*`,
+      ].join('\n');
+
+      return {
+        usedGemini,
+        analysis: { intent: 'confirm_order', confirmed_item_id: updatedItem.id, ...geminiResult },
+        replyText,
+        createdItem: updatedItem,
+      };
+    }
+
+    // Check if they mentioned a catalog item while confirming
+    const cat =
+      (geminiResult?.matched_catalog_id
+        ? db.prepare('SELECT * FROM catalog_items WHERE id = ?').get(geminiResult.matched_catalog_id)
+        : null) || matchCatalogLocal(text);
+
+    if (cat) {
+      const batch = getActiveBatch('supplier', cat.supplier_name);
+      const rate = Number(settings.sar_to_yer_rate || 530);
+      const sellSar = Number(cat.sell_sar || 0);
+      const sellYer = Number(cat.sell_yer || Math.round(sellSar * rate));
+      const res = db
+        .prepare(`
+          INSERT INTO order_items (
+            customer_id, batch_id, source_type, supplier_name, title, sku, image_url,
+            size, color, quantity, original_price_sar, red_price_sar, commission_sar, shipping_sar,
+            unit_cost_sar, unit_sell_sar, unit_sell_yer, total_sell_sar, total_sell_yer, status
+          ) VALUES (?, ?, 'supplier', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'confirmed')
+        `)
+        .run(
+          customer.id, batch.id, cat.supplier_name, cat.title, cat.sku, cat.image_url || mediaUrl,
+          size, color, quantity, sellSar, cat.cost_sar, Number((sellSar - cat.cost_sar).toFixed(2)),
+          cat.cost_sar, sellSar, sellYer, Number((sellSar * quantity).toFixed(2)), Math.round(sellYer * quantity)
+        );
+      const created = db.prepare('SELECT * FROM order_items WHERE id = ?').get(res.lastInsertRowid);
+      const summary = getCustomerSummary(customer.id);
+      const replyText = [
+        `تم اعتماد وإضافة *${cat.title}* إلى سلتك بنجاح ✅🌸`,
+        `💵 السعر: *${formatDualPrice(created.total_sell_sar, created.total_sell_yer, settings)}*`,
+        `🧾 إجمالي سلتك الآن: *${formatDualPrice(summary.totals.total_sar, summary.totals.total_yer, settings)}*`,
+      ].join('\n');
+      return { usedGemini, analysis: { intent: 'confirm_order', matched_catalog_id: cat.id }, replyText, createdItem: created };
+    }
+  }
+
+  // Case D: Price Inquiry (SHEIN link/SKU, Catalog match, or Product photo)
+  const matchedCatalog =
+    (geminiResult?.matched_catalog_id
+      ? db.prepare('SELECT * FROM catalog_items WHERE id = ?').get(geminiResult.matched_catalog_id)
+      : null) || matchCatalogLocal(text);
+
+  if (matchedCatalog) {
+    const rate = Number(settings.sar_to_yer_rate || 530);
+    const sellSar = Number(matchedCatalog.sell_sar || 0);
+    const sellYer = Number(matchedCatalog.sell_yer || Math.round(sellSar * rate));
+    const pricing = {
+      red_price_sar: Number(matchedCatalog.cost_sar || 0),
+      unit_sell_sar: sellSar,
+      unit_sell_yer: sellYer,
+      total_sell_sar: Number((sellSar * quantity).toFixed(2)),
+      total_sell_yer: Math.round(sellYer * quantity),
+      quantity,
+    };
+
+    // Save as 'quoted' item so if customer replies "اعتمدي", it confirms immediately!
+    const qRes = db
+      .prepare(`
+        INSERT INTO order_items (
+          customer_id, source_type, supplier_name, title, sku, image_url,
+          size, color, quantity, original_price_sar, red_price_sar, commission_sar, shipping_sar,
+          unit_cost_sar, unit_sell_sar, unit_sell_yer, total_sell_sar, total_sell_yer, status
+        ) VALUES (?, 'supplier', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'quoted')
+      `)
+      .run(
+        customer.id, matchedCatalog.supplier_name, matchedCatalog.title, matchedCatalog.sku,
+        matchedCatalog.image_url || mediaUrl, size, color, quantity, sellSar, matchedCatalog.cost_sar,
+        Number((sellSar - matchedCatalog.cost_sar).toFixed(2)), matchedCatalog.cost_sar, sellSar, sellYer,
+        pricing.total_sell_sar, pricing.total_sell_yer
+      );
+
+    const replyText = buildQuoteReplyAr({
+      title: matchedCatalog.title,
+      sku: matchedCatalog.sku,
+      size,
+      color,
+      pricing,
+      sourceType: 'supplier',
+      supplierName: matchedCatalog.supplier_name,
+    });
+    return {
+      usedGemini,
+      analysis: { intent: 'price_inquiry', source_type: 'supplier', matched_catalog_id: matchedCatalog.id, quoted_item_id: qRes.lastInsertRowid, pricing },
+      replyText,
+      createdItem: db.prepare('SELECT * FROM order_items WHERE id = ?').get(qRes.lastInsertRowid),
+    };
+  }
+
+  // SHEIN Link / SKU or Gemini-detected SHEIN screenshot
+  const sku = geminiResult?.sku || sheinExtracted.sku;
+  const productUrl = sheinExtracted.primaryUrl || '';
+  if (productUrl || sku || geminiResult?.source_type === 'shein') {
+    let redPrice = Number(geminiResult?.visible_red_price || 0);
+    let originalPrice = Number(geminiResult?.visible_original_price || 0);
+    let currency = geminiResult?.visible_currency && geminiResult.visible_currency !== 'UNKNOWN' ? geminiResult.visible_currency : 'SAR';
+    let title = geminiResult?.product_title || '';
+    let imageUrl = mediaUrl || '';
+    let sheinLookup = null;
+
+    if ((productUrl || sku) && redPrice <= 0) {
+      sheinLookup = await lookupSheinProduct({ url: productUrl, sku });
+      if (sheinLookup.ok) {
+        if (sheinLookup.redPrice > 0) redPrice = sheinLookup.redPrice;
+        if (sheinLookup.originalPrice > 0) originalPrice = sheinLookup.originalPrice;
+        if (sheinLookup.currency) currency = sheinLookup.currency;
+        if (!title && sheinLookup.title) title = sheinLookup.title;
+        if (!imageUrl && sheinLookup.imageUrl) imageUrl = sheinLookup.imageUrl;
+      }
+    }
+
+    if (redPrice > 0) {
+      const pricing = calculateSheinPricing({
+        redPrice,
+        originalPrice,
+        sourceCurrency: currency,
+        quantity,
+        settingsOverride: settings,
+      });
+
+      const qRes = db
+        .prepare(`
+          INSERT INTO order_items (
+            customer_id, source_type, supplier_name, title, sku, product_url, image_url,
+            size, color, quantity, original_price_sar, red_price_sar, commission_sar, shipping_sar,
+            unit_cost_sar, unit_sell_sar, unit_sell_yer, total_sell_sar, total_sell_yer, status
+          ) VALUES (?, 'shein', 'SHEIN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'quoted')
+        `)
+        .run(
+          customer.id, title || `منتج شي إن ${sku || ''}`.trim(), sku, productUrl, imageUrl,
+          size, color, quantity, pricing.original_price_sar, pricing.red_price_sar,
+          pricing.commission_sar, pricing.shipping_sar, pricing.unit_cost_sar,
+          pricing.unit_sell_sar, pricing.unit_sell_yer, pricing.total_sell_sar, pricing.total_sell_yer
+        );
+
+      const replyText = buildQuoteReplyAr({
+        title: title || `منتج شي إن ${sku || ''}`.trim(),
+        sku,
+        size,
+        color,
+        pricing,
+        sourceType: 'shein',
+      });
+      return {
+        usedGemini,
+        analysis: { intent: 'price_inquiry', source_type: 'shein', sku, productUrl, pricing, quoted_item_id: qRes.lastInsertRowid, sheinLookup },
+        replyText,
+        createdItem: db.prepare('SELECT * FROM order_items WHERE id = ?').get(qRes.lastInsertRowid),
+      };
+    }
+
+    // Found SHEIN link/SKU/image but red price not yet retrieved → queue for 1-click pricing by wife!
+    const qRes = db
+      .prepare(`
+        INSERT INTO order_items (
+          customer_id, source_type, supplier_name, title, sku, product_url, image_url,
+          size, color, quantity, status, notes
+        ) VALUES (?, 'shein', 'SHEIN', ?, ?, ?, ?, ?, ?, ?, 'quoted', 'بانتظار إدخال السعر الأحمر')
+      `)
+      .run(customer.id, title || `قطعة شي إن ${sku || ''}`.trim(), sku, productUrl, imageUrl, size, color, quantity);
+
+    const replyText =
+      geminiResult?.reply_ar ||
+      `وصلني طلبك يا غالية 🌸 جاري التحقق من السعر الأحمر النهائي للمنتج${sku ? ` (${sku})` : ''} وسأرد عليكِ بالسعر بالريال السعودي واليمني خلال لحظات ✨`;
+    return {
+      usedGemini,
+      analysis: {
+        intent: 'price_inquiry',
+        source_type: 'shein',
+        needs_red_price: true,
+        sku,
+        productUrl,
+        quoted_item_id: qRes.lastInsertRowid,
+        sheinLookup,
+      },
+      replyText,
+      createdItem: db.prepare('SELECT * FROM order_items WHERE id = ?').get(qRes.lastInsertRowid),
+    };
+  }
+
+  // Image uploaded without Gemini key yet → save as quoted item awaiting quick pricing!
+  if (mediaType === 'image') {
+    const qRes = db
+      .prepare(`
+        INSERT INTO order_items (
+          customer_id, source_type, supplier_name, title, image_url, size, color, quantity, status, notes
+        ) VALUES (?, 'shein', 'SHEIN', ?, ?, ?, ?, ?, 'quoted', 'صورة من الزبونة - بانتظار التسعير')
+      `)
+      .run(customer.id, text || 'منتج من صورة الزبونة', mediaUrl, size, color, quantity);
+
+    const replyText =
+      geminiResult?.reply_ar ||
+      `وصلتني الصورة يا غالية 🌸 إذا كانت القطعة من شي إن يفضل إرسال رابطها أو كودها لسرعة التسعير بالسعر الأحمر، وسأرد عليكِ بالتكلفة فوراً ✨`;
+    return {
+      usedGemini,
+      analysis: {
+        intent: 'price_inquiry',
+        needs_red_price: true,
+        needs_gemini_key: !usedGemini,
+        quoted_item_id: qRes.lastInsertRowid,
+      },
+      replyText,
+      createdItem: db.prepare('SELECT * FROM order_items WHERE id = ?').get(qRes.lastInsertRowid),
+    };
+  }
+
+  // General greeting / chat
+  const replyText = geminiResult?.reply_ar || settings.bot_greeting;
+  return {
+    usedGemini,
+    analysis: { intent, ...geminiResult },
+    replyText,
+    createdItem: null,
+  };
+}

@@ -1,0 +1,186 @@
+export interface WhatsAppStatus {
+  provider: 'baileys' | 'cloud_api';
+  status: 'disconnected' | 'connecting' | 'qr_ready' | 'connected';
+  qrDataUrl: string;
+  phoneInfo: { id: string; name: string } | null;
+  lastError: string;
+  botMode: 'auto' | 'approve' | 'manual';
+}
+
+export interface OrderItem {
+  id: number;
+  customer_id: number;
+  batch_id: number | null;
+  source_type: 'shein' | 'supplier';
+  supplier_name: string;
+  title: string;
+  sku: string;
+  product_url: string;
+  image_url: string;
+  size: string;
+  color: string;
+  quantity: number;
+  original_price_sar: number;
+  red_price_sar: number;
+  commission_sar: number;
+  shipping_sar: number;
+  unit_cost_sar: number;
+  unit_sell_sar: number;
+  unit_sell_yer: number;
+  total_sell_sar: number;
+  total_sell_yer: number;
+  status: 'quoted' | 'confirmed' | 'ordered' | 'shipping' | 'arrived' | 'sorted' | 'delivered' | 'cancelled';
+  sorted_at: string | null;
+  notes: string;
+  created_at: string;
+  customer_name?: string;
+  customer_phone?: string;
+  bag_number?: number;
+  customer_city?: string;
+  customer_totals?: CustomerTotals;
+}
+
+export interface Payment {
+  id: number;
+  customer_id: number;
+  amount_sar: number;
+  amount_yer: number;
+  currency: 'SAR' | 'YER';
+  method: string;
+  note: string;
+  created_at: string;
+}
+
+export interface CustomerTotals {
+  confirmed_count: number;
+  sorted_count: number;
+  total_sar: number;
+  total_yer: number;
+  paid_sar: number;
+  paid_yer: number;
+  remaining_sar: number;
+  remaining_yer: number;
+  sar_to_yer_rate: number;
+}
+
+export interface Customer {
+  id: number;
+  phone: string;
+  jid: string;
+  name: string;
+  bag_number: number;
+  city: string;
+  notes: string;
+  ai_enabled: number;
+  created_at: string;
+  updated_at: string;
+  last_message?: string;
+  last_message_at?: string;
+  draft_count?: number;
+  items?: OrderItem[];
+  payments?: Payment[];
+  totals?: CustomerTotals;
+}
+
+export interface ChatMessage {
+  id: number;
+  customer_id: number;
+  direction: 'in' | 'out';
+  body: string;
+  media_url: string;
+  media_type: string;
+  ai_analysis_json: string;
+  status: 'received' | 'sent' | 'draft' | 'rejected';
+  is_ai: number;
+  created_at: string;
+  customer_name?: string;
+  customer_phone?: string;
+  bag_number?: number;
+}
+
+export interface CatalogItem {
+  id: number;
+  title: string;
+  category: string;
+  supplier_name: string;
+  supplier_phone: string;
+  sku: string;
+  cost_sar: number;
+  sell_sar: number;
+  cost_yer: number;
+  sell_yer: number;
+  image_url: string;
+  keywords: string;
+  in_stock: number;
+}
+
+export interface Batch {
+  id: number;
+  name: string;
+  source_type: 'shein' | 'supplier';
+  supplier_name: string;
+  status: 'collecting' | 'ordered' | 'shipping' | 'arrived' | 'completed';
+  coupon_discount_sar: number;
+  extra_shipping_sar: number;
+  notes: string;
+  created_at: string;
+  items: OrderItem[];
+  metrics: {
+    pieces: number;
+    sortedPieces: number;
+    totalSellSar: number;
+    totalSellYer: number;
+    totalCostSar: number;
+    netProfitSar: number;
+    netProfitYer: number;
+  };
+}
+
+export interface SettingsMap {
+  store_name: string;
+  sar_to_yer_rate: string;
+  usd_to_sar_rate: string;
+  shein_commission_type: string;
+  shein_commission_value: string;
+  shein_shipping_per_item_sar: string;
+  round_yer_to: string;
+  default_display_currency: string;
+  bot_mode: 'auto' | 'approve' | 'manual';
+  whatsapp_provider: 'baileys' | 'cloud_api';
+  whatsapp_cloud_token: string;
+  whatsapp_cloud_phone_id: string;
+  whatsapp_cloud_verify_token: string;
+  gemini_api_key: string;
+  gemini_model: string;
+  bot_greeting: string;
+}
+
+export interface DashboardData {
+  whatsapp: WhatsAppStatus;
+  settings: {
+    store_name: string;
+    sar_to_yer_rate: number;
+    bot_mode: string;
+    has_gemini_key: boolean;
+  };
+  stats: {
+    customersCount: number;
+    totalPieces: number;
+    pendingDrafts: number;
+    quotedItems: number;
+    awaitingSort: number;
+    sortedItems: number;
+    catalogCount: number;
+    batchesCount: number;
+    totalRevenueSar: number;
+    totalRevenueYer: number;
+    totalCostSar: number;
+    totalProfitSar: number;
+    totalProfitYer: number;
+    totalPaidSar: number;
+    totalPaidYer: number;
+    totalRemainingSar: number;
+    totalRemainingYer: number;
+  };
+  recentDrafts: ChatMessage[];
+}

@@ -1,0 +1,750 @@
+import express from 'express';
+import cors from 'cors';
+import multer from 'multer';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  db,
+  ROOT_DIR,
+  UPLOADS_DIR,
+  getSettings,
+  updateSettings,
+  findOrCreateCustomer,
+  getActiveBatch,
+  getCustomerSummary,
+  clearDemoData,
+  seedDemoDataIfEmpty,
+} from './db.mjs';
+import { calculateSheinPricing, buildQuoteReplyAr, buildInvoiceTextAr, formatDualPrice } from './pricing.mjs';
+import { lookupSheinProduct } from './shein.mjs';
+import { whatsappManager } from './whatsapp.mjs';
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '15mb' }));
+app.use('/uploads', express.static(UPLOADS_DIR));
+
+const storage = multer.diskStorage({
+  destination: (_, __, cb) => cb(null, UPLOADS_DIR),
+  filename: (_, file, cb) => {
+    const ext = path.extname(file.originalname || '.jpg') || '.jpg';
+    cb(null, `up_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
+  },
+});
+const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 } });
+
+// ===================== DASHBOARD =====================
+app.get('/api/dashboard', (req, res) => {
+  const settings = getSettings();
+  const customersCount = Number(db.prepare('SELECT COUNT(*) AS c FROM customers').get().c || 0);
+  const pendingDrafts = Number(db.prepare("SELECT COUNT(*) AS c FROM messages WHERE status = 'draft'").get().c || 0);
+  const activeOrders = db
+    .prepare("SELECT * FROM order_items WHERE status NOT IN ('quoted','cancelled')")
+    .all();
+  const quotedItems = db.prepare("SELECT COUNT(*) AS c FROM order_items WHERE status = 'quoted'").get().c || 0;
+  const catalogCount = Number(db.prepare('SELECT COUNT(*) AS c FROM catalog_items').get().c || 0);
+  const batchesCount = Number(db.prepare('SELECT COUNT(*) AS c FROM batches').get().c || 0);
+
+  let totalRevenueSar = 0;
+  let totalRevenueYer = 0;
+  let totalCostSar = 0;
+  let totalProfitSar = 0;
+  let awaitingSort = 0;
+  let sortedItems = 0;
+  let totalPieces = 0;
+
+  for (const it of activeOrders) {
+    const qty = Number(it.quantity || 1);
+    totalPieces += qty;
+    totalRevenueSar += Number(it.total_sell_sar || 0);
+    totalRevenueYer += Number(it.total_sell_yer || 0);
+    totalCostSar += Number(it.unit_cost_sar || 0) * qty;
+    totalProfitSar += Number(it.commission_sar || 0) * qty;
+    if (it.status === 'arrived') awaitingSort += qty;
+    if (it.status === 'sorted' || it.status === 'delivered') sortedItems += qty;
+  }
+
+  const paidRows = db.prepare('SELECT COALESCE(SUM(amount_sar),0) AS ps, COALESCE(SUM(amount_yer),0) AS py FROM payments').get();
+  const totalPaidSar = Number(paidRows.ps || 0);
+  const totalPaidYer = Number(paidRows.py || 0);
+
+  const recentDrafts = db
+    .prepare(`
+      SELECT m.*, c.name AS customer_name, c.phone AS customer_phone, c.bag_number
+      FROM messages m
+      JOIN customers c ON c.id = m.customer_id
+      WHERE m.status = 'draft'
+      ORDER BY m.id DESC LIMIT 10
+    `)
+    .all();
+
+  res.json({
+    whatsapp: whatsappManager.getStatus(),
+    settings: {
+      store_name: settings.store_name,
+      sar_to_yer_rate: Number(settings.sar_to_yer_rate || 530),
+      bot_mode: settings.bot_mode,
+      has_gemini_key: Boolean(settings.gemini_api_key && settings.gemini_api_key.trim().length > 10),
+    },
+    stats: {
+      customersCount,
+      totalPieces,
+      pendingDrafts,
+      quotedItems: Number(quotedItems),
+      awaitingSort,
+      sortedItems,
+      catalogCount,
+      batchesCount,
+      totalRevenueSar: Number(totalRevenueSar.toFixed(2)),
+      totalRevenueYer: Math.round(totalRevenueYer),
+      totalCostSar: Number(totalCostSar.toFixed(2)),
+      totalProfitSar: Number(totalProfitSar.toFixed(2)),
+      totalProfitYer: Math.round(totalProfitSar * Number(settings.sar_to_yer_rate || 530)),
+      totalPaidSar: Number(totalPaidSar.toFixed(2)),
+      totalPaidYer: Math.round(totalPaidYer),
+      totalRemainingSar: Math.max(0, Number((totalRevenueSar - totalPaidSar).toFixed(2))),
+      totalRemainingYer: Math.max(0, Math.round(totalRevenueYer - totalPaidYer)),
+    },
+    recentDrafts,
+  });
+});
+
+// ===================== WHATSAPP =====================
+app.get('/api/whatsapp/status', (req, res) => {
+  res.json(whatsappManager.getStatus());
+});
+
+app.post('/api/whatsapp/connect', async (req, res) => {
+  try {
+    const status = await whatsappManager.connect();
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/whatsapp/disconnect', async (req, res) => {
+  try {
+    const clearAuth = Boolean(req.body?.clearAuth);
+    const status = await whatsappManager.disconnect(clearAuth);
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Official Meta WhatsApp Cloud API Webhook (ready when switching to Cloud API)
+app.get('/api/whatsapp/webhook', (req, res) => {
+  const settings = getSettings();
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (mode === 'subscribe' && token === settings.whatsapp_cloud_verify_token) {
+    return res.status(200).send(challenge);
+  }
+  return res.sendStatus(403);
+});
+
+app.post('/api/whatsapp/webhook', async (req, res) => {
+  res.sendStatus(200);
+  try {
+    const entry = req.body?.entry?.[0]?.changes?.[0]?.value;
+    const msg = entry?.messages?.[0];
+    if (!msg) return;
+    const from = msg.from;
+    const contactName = entry?.contacts?.[0]?.profile?.name || '';
+    const body = msg.text?.body || msg.image?.caption || '';
+    const customer = findOrCreateCustomer({ phone: from, name: contactName });
+    await whatsappManager.ingestCustomerMessage({
+      customer,
+      body,
+      mediaType: msg.type === 'image' ? 'image' : 'text',
+    });
+  } catch (err) {
+    console.error('[CloudAPI Webhook] error:', err.message);
+  }
+});
+
+// Simulate incoming WhatsApp customer message (with optional product photo!)
+app.post('/api/whatsapp/simulate', upload.single('image'), async (req, res) => {
+  try {
+    const { phone, name, body } = req.body;
+    if (!phone && !name) {
+      return res.status(400).json({ error: 'يرجى تحديد الزبونة أو رقم الواتساب.' });
+    }
+    const customer = findOrCreateCustomer({
+      phone: phone || `96777${Math.floor(1000000 + Math.random() * 8999999)}`,
+      name: name || '',
+    });
+    const mediaUrl = req.file ? `/uploads/${req.file.filename}` : '';
+    const mediaType = req.file ? 'image' : 'text';
+    const outcome = await whatsappManager.ingestCustomerMessage({
+      customer,
+      body: body || '',
+      mediaUrl,
+      mediaType,
+    });
+    res.json({ ok: true, customer, outcome });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===================== CHATS & MESSAGES =====================
+app.get('/api/chats', (req, res) => {
+  const customers = db
+    .prepare(`
+      SELECT c.*,
+        (SELECT body FROM messages m WHERE m.customer_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
+        (SELECT created_at FROM messages m WHERE m.customer_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
+        (SELECT COUNT(*) FROM messages m WHERE m.customer_id = c.id AND m.status = 'draft') AS draft_count
+      FROM customers c
+      ORDER BY COALESCE(last_message_at, c.updated_at) DESC
+    `)
+    .all();
+  res.json(customers);
+});
+
+app.get('/api/chats/:customerId/messages', (req, res) => {
+  const customerId = Number(req.params.customerId);
+  const summary = getCustomerSummary(customerId);
+  if (!summary) return res.status(404).json({ error: 'الزبونة غير موجودة' });
+  const messages = db
+    .prepare('SELECT * FROM messages WHERE customer_id = ? ORDER BY id ASC')
+    .all(customerId);
+  res.json({ customer: summary, messages });
+});
+
+app.post('/api/chats/:customerId/send', async (req, res) => {
+  try {
+    const customerId = Number(req.params.customerId);
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+    if (!customer) return res.status(404).json({ error: 'الزبونة غير موجودة' });
+    const text = String(req.body?.body || '').trim();
+    if (!text) return res.status(400).json({ error: 'الرسالة فارغة' });
+    const result = await whatsappManager.sendMessage(customer, text, { isAi: false });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/messages/:id/approve', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const editedBody = req.body?.body;
+    const result = await whatsappManager.approveDraft(id, editedBody);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/messages/:id/reject', (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare("UPDATE messages SET status = 'rejected' WHERE id = ?").run(id);
+  res.json({ ok: true });
+});
+
+// ===================== CUSTOMERS & CARTS & PAYMENTS =====================
+app.get('/api/customers', (req, res) => {
+  const rows = db.prepare('SELECT id FROM customers ORDER BY bag_number ASC').all();
+  const list = rows.map((r) => getCustomerSummary(r.id)).filter(Boolean);
+  res.json(list);
+});
+
+app.post('/api/customers', (req, res) => {
+  try {
+    const { name, phone, city = '', notes = '' } = req.body;
+    if (!name || !phone) return res.status(400).json({ error: 'الاسم ورقم الواتساب مطلوبان' });
+    const customer = findOrCreateCustomer({ name, phone });
+    db.prepare('UPDATE customers SET name = ?, city = ?, notes = ? WHERE id = ?').run(name.trim(), city, notes, customer.id);
+    res.json(getCustomerSummary(customer.id));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/customers/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'الزبونة غير موجودة' });
+  const name = req.body.name ?? existing.name;
+  const city = req.body.city ?? existing.city;
+  const notes = req.body.notes ?? existing.notes;
+  const ai_enabled = req.body.ai_enabled !== undefined ? (req.body.ai_enabled ? 1 : 0) : existing.ai_enabled;
+  db.prepare("UPDATE customers SET name = ?, city = ?, notes = ?, ai_enabled = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+    .run(name, city, notes, ai_enabled, id);
+  res.json(getCustomerSummary(id));
+});
+
+app.delete('/api/customers/:id', (req, res) => {
+  db.prepare('DELETE FROM customers WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+app.post('/api/customers/:id/payments', (req, res) => {
+  const customerId = Number(req.params.id);
+  const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+  if (!customer) return res.status(404).json({ error: 'الزبونة غير موجودة' });
+
+  const settings = getSettings();
+  const rate = Number(settings.sar_to_yer_rate || 530);
+  const currency = req.body.currency === 'YER' ? 'YER' : 'SAR';
+  const amount = Number(req.body.amount || 0);
+  if (amount <= 0) return res.status(400).json({ error: 'يرجى إدخال مبلغ صحيح' });
+
+  const amountSar = currency === 'SAR' ? Number(amount.toFixed(2)) : Number((amount / rate).toFixed(2));
+  const amountYer = currency === 'YER' ? Math.round(amount) : Math.round(amount * rate);
+
+  db.prepare('INSERT INTO payments (customer_id, amount_sar, amount_yer, currency, method, note) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(customerId, amountSar, amountYer, currency, req.body.method || 'كريمي', req.body.note || '');
+
+  res.json(getCustomerSummary(customerId));
+});
+
+app.delete('/api/payments/:id', (req, res) => {
+  db.prepare('DELETE FROM payments WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+app.post('/api/customers/:id/send-invoice', async (req, res) => {
+  try {
+    const customerId = Number(req.params.id);
+    const summary = getCustomerSummary(customerId);
+    if (!summary) return res.status(404).json({ error: 'الزبونة غير موجودة' });
+    const settings = getSettings();
+    const invoiceText = buildInvoiceTextAr(summary, settings.store_name);
+    const sendRes = await whatsappManager.sendMessage(summary, invoiceText, { isAi: false });
+    res.json({ ok: true, invoiceText, ...sendRes });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===================== ORDER ITEMS & SHEIN PRICING =====================
+app.post('/api/shein/lookup', async (req, res) => {
+  try {
+    const { url = '', sku = '', manualRedPrice = 0, sourceCurrency = 'SAR', quantity = 1 } = req.body;
+    let info = { ok: true, url, sku, title: '', imageUrl: '', redPrice: Number(manualRedPrice || 0), originalPrice: 0, currency: sourceCurrency };
+
+    if ((url || sku) && Number(manualRedPrice || 0) <= 0) {
+      info = await lookupSheinProduct({ url, sku });
+    }
+
+    const effectiveRed = Number(manualRedPrice || info.redPrice || 0);
+    const pricing =
+      effectiveRed > 0
+        ? calculateSheinPricing({
+            redPrice: effectiveRed,
+            originalPrice: info.originalPrice || effectiveRed,
+            sourceCurrency: info.currency || sourceCurrency,
+            quantity,
+          })
+        : null;
+
+    const suggestedReply = pricing
+      ? buildQuoteReplyAr({ title: info.title, sku: info.sku || sku, pricing, sourceType: 'shein' })
+      : '';
+
+    res.json({ info, pricing, suggestedReply });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Endpoint for the bundled SHEIN Chrome Extension!
+app.post('/api/shein/capture', (req, res) => {
+  try {
+    const { customerId, title, sku, url, imageUrl, redPrice, originalPrice, currency = 'SAR', size = '', color = '', quantity = 1 } = req.body;
+    const pricing = calculateSheinPricing({
+      redPrice: Number(redPrice || 0),
+      originalPrice: Number(originalPrice || redPrice || 0),
+      sourceCurrency: currency,
+      quantity,
+    });
+
+    if (customerId) {
+      const batch = getActiveBatch('shein', 'SHEIN');
+      const ins = db
+        .prepare(`
+          INSERT INTO order_items (
+            customer_id, batch_id, source_type, supplier_name, title, sku, product_url, image_url,
+            size, color, quantity, original_price_sar, red_price_sar, commission_sar, shipping_sar,
+            unit_cost_sar, unit_sell_sar, unit_sell_yer, total_sell_sar, total_sell_yer, status
+          ) VALUES (?, ?, 'shein', 'SHEIN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')
+        `)
+        .run(
+          Number(customerId), batch.id, title || `منتج شي إن ${sku || ''}`, sku || '', url || '', imageUrl || '',
+          size, color, pricing.quantity, pricing.original_price_sar, pricing.red_price_sar,
+          pricing.commission_sar, pricing.shipping_sar, pricing.unit_cost_sar,
+          pricing.unit_sell_sar, pricing.unit_sell_yer, pricing.total_sell_sar, pricing.total_sell_yer
+        );
+      return res.json({ ok: true, itemId: ins.lastInsertRowid, pricing });
+    }
+    res.json({ ok: true, pricing, suggestedReply: buildQuoteReplyAr({ title, sku, size, color, pricing }) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/order-items', (req, res) => {
+  const { status, customerId, batchId } = req.query;
+  let sql = `
+    SELECT oi.*, c.name AS customer_name, c.phone AS customer_phone, c.bag_number
+    FROM order_items oi
+    JOIN customers c ON c.id = oi.customer_id
+    WHERE 1=1
+  `;
+  const params = [];
+  if (status) { sql += ' AND oi.status = ?'; params.push(status); }
+  if (customerId) { sql += ' AND oi.customer_id = ?'; params.push(Number(customerId)); }
+  if (batchId) { sql += ' AND oi.batch_id = ?'; params.push(Number(batchId)); }
+  sql += ' ORDER BY oi.id DESC';
+  res.json(db.prepare(sql).all(...params));
+});
+
+app.post('/api/order-items', upload.single('image'), (req, res) => {
+  try {
+    const b = req.body;
+    const customerId = Number(b.customer_id);
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+    if (!customer) return res.status(404).json({ error: 'الزبونة غير موجودة' });
+
+    const sourceType = b.source_type === 'supplier' ? 'supplier' : 'shein';
+    const supplierName = b.supplier_name || (sourceType === 'shein' ? 'SHEIN' : 'تاجر محلي');
+    const quantity = Math.max(1, Number(b.quantity || 1));
+    const status = b.status || 'confirmed';
+    const settings = getSettings();
+    const rate = Number(settings.sar_to_yer_rate || 530);
+
+    let pricing;
+    if (sourceType === 'shein') {
+      pricing = calculateSheinPricing({
+        redPrice: Number(b.red_price_sar || 0),
+        originalPrice: Number(b.original_price_sar || b.red_price_sar || 0),
+        sourceCurrency: b.source_currency || 'SAR',
+        quantity,
+        settingsOverride: settings,
+      });
+      if (Number(b.custom_sell_sar || 0) > 0) {
+        pricing.unit_sell_sar = Number(b.custom_sell_sar);
+        pricing.unit_sell_yer = Math.round(pricing.unit_sell_sar * rate);
+        pricing.total_sell_sar = Number((pricing.unit_sell_sar * quantity).toFixed(2));
+        pricing.total_sell_yer = Math.round(pricing.total_sell_sar * rate);
+        pricing.commission_sar = Number((pricing.unit_sell_sar - pricing.unit_cost_sar - pricing.shipping_sar).toFixed(2));
+      }
+    } else {
+      const unitCost = Number(b.unit_cost_sar || b.red_price_sar || 0);
+      const unitSell = Number(b.unit_sell_sar || b.custom_sell_sar || unitCost);
+      const unitSellYer = Number(b.unit_sell_yer || Math.round(unitSell * rate));
+      pricing = {
+        original_price_sar: unitSell,
+        red_price_sar: unitCost,
+        commission_sar: Number((unitSell - unitCost).toFixed(2)),
+        shipping_sar: 0,
+        unit_cost_sar: unitCost,
+        unit_sell_sar: unitSell,
+        unit_sell_yer: unitSellYer,
+        total_sell_sar: Number((unitSell * quantity).toFixed(2)),
+        total_sell_yer: Math.round(unitSellYer * quantity),
+      };
+    }
+
+    const batchId = b.batch_id ? Number(b.batch_id) : status !== 'quoted' ? getActiveBatch(sourceType, supplierName).id : null;
+    const imageUrl = req.file ? `/uploads/${req.file.filename}` : b.image_url || '';
+
+    const ins = db
+      .prepare(`
+        INSERT INTO order_items (
+          customer_id, batch_id, source_type, supplier_name, title, sku, product_url, image_url,
+          size, color, quantity, original_price_sar, red_price_sar, commission_sar, shipping_sar,
+          unit_cost_sar, unit_sell_sar, unit_sell_yer, total_sell_sar, total_sell_yer, status, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        customerId, batchId, sourceType, supplierName, b.title || 'منتج جديد', b.sku || '', b.product_url || '', imageUrl,
+        b.size || '', b.color || '', quantity, pricing.original_price_sar, pricing.red_price_sar,
+        pricing.commission_sar, pricing.shipping_sar, pricing.unit_cost_sar,
+        pricing.unit_sell_sar, pricing.unit_sell_yer, pricing.total_sell_sar, pricing.total_sell_yer, status, b.notes || ''
+      );
+
+    const created = db.prepare('SELECT * FROM order_items WHERE id = ?').get(ins.lastInsertRowid);
+    res.json({ ok: true, item: created });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/order-items/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM order_items WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'القطعة غير موجودة' });
+
+  const settings = getSettings();
+  const rate = Number(settings.sar_to_yer_rate || 530);
+  const status = req.body.status ?? existing.status;
+  const size = req.body.size ?? existing.size;
+  const color = req.body.color ?? existing.color;
+  const quantity = req.body.quantity !== undefined ? Math.max(1, Number(req.body.quantity)) : existing.quantity;
+  const sku = req.body.sku ?? existing.sku;
+  const title = req.body.title ?? existing.title;
+  const notes = req.body.notes ?? existing.notes;
+  let batchId = req.body.batch_id !== undefined ? req.body.batch_id : existing.batch_id;
+
+  if (existing.status === 'quoted' && status === 'confirmed' && !batchId) {
+    batchId = getActiveBatch(existing.source_type, existing.supplier_name).id;
+  }
+
+  let redPriceSar = existing.red_price_sar;
+  let commissionSar = existing.commission_sar;
+  let shippingSar = existing.shipping_sar;
+  let unitCostSar = existing.unit_cost_sar;
+  let unitSellSar = existing.unit_sell_sar;
+  let unitSellYer = existing.unit_sell_yer;
+
+  if (req.body.red_price_sar !== undefined && existing.source_type === 'shein') {
+    const p = calculateSheinPricing({
+      redPrice: Number(req.body.red_price_sar),
+      sourceCurrency: 'SAR',
+      quantity,
+      settingsOverride: settings,
+    });
+    redPriceSar = p.red_price_sar;
+    commissionSar = p.commission_sar;
+    shippingSar = p.shipping_sar;
+    unitCostSar = p.unit_cost_sar;
+    unitSellSar = p.unit_sell_sar;
+    unitSellYer = p.unit_sell_yer;
+  } else if (req.body.unit_sell_sar !== undefined) {
+    unitSellSar = Number(req.body.unit_sell_sar);
+    unitSellYer = Math.round(unitSellSar * rate);
+    commissionSar = Number((unitSellSar - unitCostSar - shippingSar).toFixed(2));
+  }
+
+  const totalSellSar = Number((unitSellSar * quantity).toFixed(2));
+  const totalSellYer = Math.round(unitSellYer * quantity);
+  const sortedAt = status === 'sorted' && !existing.sorted_at ? new Date().toISOString() : existing.sorted_at;
+
+  db.prepare(`
+    UPDATE order_items
+    SET title=?, sku=?, size=?, color=?, quantity=?, batch_id=?, status=?,
+        red_price_sar=?, commission_sar=?, shipping_sar=?, unit_cost_sar=?,
+        unit_sell_sar=?, unit_sell_yer=?, total_sell_sar=?, total_sell_yer=?,
+        sorted_at=?, notes=?
+    WHERE id=?
+  `).run(
+    title, sku, size, color, quantity, batchId, status,
+    redPriceSar, commissionSar, shippingSar, unitCostSar,
+    unitSellSar, unitSellYer, totalSellSar, totalSellYer,
+    sortedAt, notes, id
+  );
+
+  res.json(db.prepare('SELECT * FROM order_items WHERE id = ?').get(id));
+});
+
+app.delete('/api/order-items/:id', (req, res) => {
+  db.prepare('DELETE FROM order_items WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// ===================== WHOLESALER CATALOG =====================
+app.get('/api/catalog', (req, res) => {
+  res.json(db.prepare('SELECT * FROM catalog_items ORDER BY id DESC').all());
+});
+
+app.post('/api/catalog', upload.single('image'), (req, res) => {
+  const b = req.body;
+  const settings = getSettings();
+  const rate = Number(settings.sar_to_yer_rate || 530);
+  const costSar = Number(b.cost_sar || 0);
+  const sellSar = Number(b.sell_sar || 0);
+  const costYer = Number(b.cost_yer || Math.round(costSar * rate));
+  const sellYer = Number(b.sell_yer || Math.round(sellSar * rate));
+  const imageUrl = req.file ? `/uploads/${req.file.filename}` : b.image_url || '';
+
+  const ins = db
+    .prepare(`
+      INSERT INTO catalog_items (title, category, supplier_name, supplier_phone, sku, cost_sar, sell_sar, cost_yer, sell_yer, image_url, keywords, in_stock)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    `)
+    .run(
+      b.title || 'منتج جديد',
+      b.category || 'أدوات منزلية',
+      b.supplier_name || 'تاجر محلي',
+      b.supplier_phone || '',
+      b.sku || `PRD-${Date.now().toString().slice(-4)}`,
+      costSar,
+      sellSar,
+      costYer,
+      sellYer,
+      imageUrl,
+      b.keywords || ''
+    );
+  res.json(db.prepare('SELECT * FROM catalog_items WHERE id = ?').get(ins.lastInsertRowid));
+});
+
+app.delete('/api/catalog/:id', (req, res) => {
+  db.prepare('DELETE FROM catalog_items WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// ===================== BATCHES (SHEIN & SUPPLIERS) =====================
+app.get('/api/batches', (req, res) => {
+  const settings = getSettings();
+  const rate = Number(settings.sar_to_yer_rate || 530);
+  const batches = db.prepare('SELECT * FROM batches ORDER BY id DESC').all();
+  const enriched = batches.map((b) => {
+    const items = db
+      .prepare(`
+        SELECT oi.*, c.name AS customer_name, c.phone AS customer_phone, c.bag_number
+        FROM order_items oi
+        JOIN customers c ON c.id = oi.customer_id
+        WHERE oi.batch_id = ? AND oi.status != 'cancelled'
+        ORDER BY oi.supplier_name, oi.id DESC
+      `)
+      .all(b.id);
+    const totalSellSar = items.reduce((s, i) => s + Number(i.total_sell_sar || 0), 0);
+    const totalSellYer = items.reduce((s, i) => s + Number(i.total_sell_yer || 0), 0);
+    const totalCostSar = items.reduce((s, i) => s + Number(i.unit_cost_sar || 0) * Number(i.quantity || 1), 0);
+    const netProfitSar = totalSellSar - totalCostSar + Number(b.coupon_discount_sar || 0) - Number(b.extra_shipping_sar || 0);
+    const pieces = items.reduce((s, i) => s + Number(i.quantity || 1), 0);
+    const sortedPieces = items.filter((i) => i.status === 'sorted' || i.status === 'delivered').reduce((s, i) => s + Number(i.quantity || 1), 0);
+
+    return {
+      ...b,
+      items,
+      metrics: {
+        pieces,
+        sortedPieces,
+        totalSellSar: Number(totalSellSar.toFixed(2)),
+        totalSellYer: Math.round(totalSellYer),
+        totalCostSar: Number(totalCostSar.toFixed(2)),
+        netProfitSar: Number(netProfitSar.toFixed(2)),
+        netProfitYer: Math.round(netProfitSar * rate),
+      },
+    };
+  });
+  res.json(enriched);
+});
+
+app.post('/api/batches', (req, res) => {
+  const b = req.body;
+  const ins = db
+    .prepare('INSERT INTO batches (name, source_type, supplier_name, status, notes) VALUES (?, ?, ?, ?, ?)')
+    .run(b.name || 'دفعة جديدة', b.source_type || 'shein', b.supplier_name || 'SHEIN', b.status || 'collecting', b.notes || '');
+  res.json(db.prepare('SELECT * FROM batches WHERE id = ?').get(ins.lastInsertRowid));
+});
+
+app.patch('/api/batches/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM batches WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'الدفعة غير موجودة' });
+
+  const status = req.body.status ?? existing.status;
+  const coupon = req.body.coupon_discount_sar !== undefined ? Number(req.body.coupon_discount_sar) : existing.coupon_discount_sar;
+  const extraShip = req.body.extra_shipping_sar !== undefined ? Number(req.body.extra_shipping_sar) : existing.extra_shipping_sar;
+  const notes = req.body.notes ?? existing.notes;
+
+  db.prepare('UPDATE batches SET status = ?, coupon_discount_sar = ?, extra_shipping_sar = ?, notes = ? WHERE id = ?')
+    .run(status, coupon, extraShip, notes, id);
+
+  // Propagate batch status to items when advancing stage (ordered -> shipping -> arrived)
+  if (req.body.propagateStatus && ['ordered', 'shipping', 'arrived'].includes(status)) {
+    db.prepare("UPDATE order_items SET status = ? WHERE batch_id = ? AND status NOT IN ('sorted','delivered','cancelled')")
+      .run(status, id);
+  }
+  res.json(db.prepare('SELECT * FROM batches WHERE id = ?').get(id));
+});
+
+// ===================== ARRIVAL CAMERA BARCODE / SKU SORTER =====================
+app.get('/api/sorter/lookup', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ matches: [] });
+  const pattern = `%${q}%`;
+  const rows = db
+    .prepare(`
+      SELECT oi.*, c.name AS customer_name, c.phone AS customer_phone, c.bag_number, c.city AS customer_city
+      FROM order_items oi
+      JOIN customers c ON c.id = oi.customer_id
+      WHERE oi.status NOT IN ('quoted','cancelled')
+        AND (LOWER(oi.sku) LIKE LOWER(?) OR LOWER(oi.title) LIKE LOWER(?) OR LOWER(oi.product_url) LIKE LOWER(?) OR LOWER(c.name) LIKE LOWER(?))
+      ORDER BY CASE WHEN oi.status = 'arrived' THEN 0 WHEN oi.status = 'shipping' THEN 1 WHEN oi.status = 'ordered' THEN 2 ELSE 3 END, oi.id DESC
+    `)
+    .all(pattern, pattern, pattern, pattern);
+
+  const enriched = rows.map((row) => {
+    const summary = getCustomerSummary(row.customer_id);
+    return { ...row, customer_totals: summary?.totals };
+  });
+  res.json({ query: q, matches: enriched });
+});
+
+app.post('/api/sorter/mark-sorted/:itemId', async (req, res) => {
+  try {
+    const itemId = Number(req.params.itemId);
+    const notifyCustomer = Boolean(req.body?.notifyCustomer);
+    const item = db.prepare('SELECT * FROM order_items WHERE id = ?').get(itemId);
+    if (!item) return res.status(404).json({ error: 'القطعة غير موجودة' });
+
+    db.prepare("UPDATE order_items SET status = 'sorted', sorted_at = datetime('now','localtime') WHERE id = ?").run(itemId);
+    const summary = getCustomerSummary(item.customer_id);
+    const settings = getSettings();
+
+    let delivery = null;
+    if (notifyCustomer && summary) {
+      const msg = [
+        `بشرى سارة يا ${summary.name} 🎉🌸`,
+        `وصلت طلبيتك وتم فرزها ووضعها في الكيس رقم *#${summary.bag_number}* ✅`,
+        `🛍️ القطعة: ${item.title}${item.size ? ` (مقاس ${item.size})` : ''}`,
+        `💳 إجمالي المتبقي عليكِ: *${formatDualPrice(summary.totals.remaining_sar, summary.totals.remaining_yer, settings)}*`,
+        `\nتواصلي معنا لتنسيق الاستلام أو التوصيل ✨`,
+      ].join('\n');
+      delivery = await whatsappManager.sendMessage(summary, msg, { isAi: false });
+    }
+
+    res.json({ ok: true, item: db.prepare('SELECT * FROM order_items WHERE id = ?').get(itemId), customer: summary, delivery });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===================== SETTINGS & DEMO CONTROLS =====================
+app.get('/api/settings', (req, res) => {
+  res.json(getSettings());
+});
+
+app.put('/api/settings', (req, res) => {
+  const updated = updateSettings(req.body || {});
+  res.json(updated);
+});
+
+app.post('/api/demo/clear', (req, res) => {
+  clearDemoData();
+  res.json({ ok: true });
+});
+
+app.post('/api/demo/restore', (req, res) => {
+  seedDemoDataIfEmpty();
+  res.json({ ok: true });
+});
+
+// Serve built React frontend
+const distDir = path.join(ROOT_DIR, 'dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get('*', (req, res) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+const PORT = Number(process.env.PORT || 3456);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n================================================`);
+  console.log(`  🌸 تطبيق متجري الذكي يعمل الآن!`);
+  console.log(`  🌐 على الكمبيوتر: http://localhost:${PORT}`);
+  console.log(`================================================\n`);
+});

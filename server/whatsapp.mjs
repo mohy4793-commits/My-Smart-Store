@@ -1,0 +1,319 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import makeWASocket, {
+  useMultiFileAuthState,
+  DisconnectReason,
+  downloadMediaMessage,
+  fetchLatestBaileysVersion,
+} from '@whiskeysockets/baileys';
+import { db, WA_AUTH_DIR, UPLOADS_DIR, getSettings, findOrCreateCustomer, normalizePhone } from './db.mjs';
+import { processCustomerMessage } from './ai.mjs';
+
+const logger = pino({ level: 'silent' });
+
+class WhatsAppManager {
+  constructor() {
+    this.sock = null;
+    this.status = 'disconnected'; // disconnected | connecting | qr_ready | connected
+    this.qrDataUrl = '';
+    this.phoneInfo = null;
+    this.lastError = '';
+    this.shouldReconnect = false;
+  }
+
+  getStatus() {
+    const settings = getSettings();
+    return {
+      provider: settings.whatsapp_provider || 'baileys',
+      status: this.status,
+      qrDataUrl: this.qrDataUrl,
+      phoneInfo: this.phoneInfo,
+      lastError: this.lastError,
+      botMode: settings.bot_mode || 'approve',
+    };
+  }
+
+  async connect() {
+    if (this.status === 'connecting' || this.status === 'connected') {
+      return this.getStatus();
+    }
+    this.shouldReconnect = true;
+    this.status = 'connecting';
+    this.lastError = '';
+    this.qrDataUrl = '';
+
+    try {
+      const { state, saveCreds } = await useMultiFileAuthState(WA_AUTH_DIR);
+      let version;
+      try {
+        const latest = await fetchLatestBaileysVersion();
+        version = latest.version;
+      } catch {
+        version = [2, 3000, 1015901307];
+      }
+
+      const sock = makeWASocket({
+        version,
+        auth: state,
+        logger,
+        printQRInTerminal: false,
+        browser: ['Wasita AI', 'Chrome', '131.0.0'],
+        syncFullHistory: false,
+      });
+
+      this.sock = sock;
+
+      sock.ev.on('creds.update', saveCreds);
+
+      sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+        if (qr) {
+          this.status = 'qr_ready';
+          try {
+            this.qrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
+          } catch (e) {
+            this.lastError = e.message;
+          }
+        }
+        if (connection === 'open') {
+          this.status = 'connected';
+          this.qrDataUrl = '';
+          this.lastError = '';
+          this.phoneInfo = {
+            id: sock.user?.id || '',
+            name: sock.user?.name || 'واتساب الأعمال',
+          };
+          console.log('[WhatsApp] Connected as:', this.phoneInfo.id);
+        } else if (connection === 'close') {
+          const code = lastDisconnect?.error?.output?.statusCode;
+          const loggedOut = code === DisconnectReason.loggedOut;
+          this.sock = null;
+          this.qrDataUrl = '';
+          if (loggedOut) {
+            this.status = 'disconnected';
+            this.shouldReconnect = false;
+            this.phoneInfo = null;
+            this.lastError = 'تم تسجيل الخروج من واتساب. يرجى مسح رمز QR مجدداً.';
+          } else if (this.shouldReconnect) {
+            this.status = 'connecting';
+            setTimeout(() => this.connect(), 3000);
+          } else {
+            this.status = 'disconnected';
+          }
+        }
+      });
+
+      sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return;
+        for (const msg of messages) {
+          try {
+            await this.handleIncomingBaileysMessage(msg);
+          } catch (err) {
+            console.error('[WhatsApp] Error handling message:', err.message);
+          }
+        }
+      });
+
+      return this.getStatus();
+    } catch (err) {
+      this.status = 'disconnected';
+      this.lastError = err.message;
+      throw err;
+    }
+  }
+
+  async disconnect(clearAuth = false) {
+    this.shouldReconnect = false;
+    try {
+      if (this.sock) {
+        if (clearAuth) await this.sock.logout().catch(() => {});
+        this.sock.end(undefined);
+      }
+    } catch {
+      // ignore
+    }
+    this.sock = null;
+    this.status = 'disconnected';
+    this.qrDataUrl = '';
+    this.phoneInfo = null;
+    if (clearAuth) {
+      try {
+        fs.rmSync(WA_AUTH_DIR, { recursive: true, force: true });
+        fs.mkdirSync(WA_AUTH_DIR, { recursive: true });
+      } catch {
+        // ignore
+      }
+    }
+    return this.getStatus();
+  }
+
+  async handleIncomingBaileysMessage(msg) {
+    if (!msg.message) return;
+    if (msg.key.fromMe) return;
+    const remoteJid = msg.key.remoteJid || '';
+    // Ignore groups and status broadcasts
+    if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') return;
+
+    const unwrapped = msg.message.ephemeralMessage?.message || msg.message.viewOnceMessage?.message || msg.message;
+    let body =
+      unwrapped.conversation ||
+      unwrapped.extendedTextMessage?.text ||
+      unwrapped.imageMessage?.caption ||
+      unwrapped.videoMessage?.caption ||
+      '';
+    let mediaUrl = '';
+    let mediaType = 'text';
+
+    if (unwrapped.imageMessage) {
+      mediaType = 'image';
+      try {
+        const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: this.sock.updateMediaMessage });
+        const ext = (unwrapped.imageMessage.mimetype || 'image/jpeg').includes('png') ? '.png' : '.jpg';
+        const fileName = `wa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`;
+        fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buffer);
+        mediaUrl = `/uploads/${fileName}`;
+      } catch (err) {
+        console.error('[WhatsApp] Failed to download image:', err.message);
+      }
+    } else if (unwrapped.audioMessage) {
+      mediaType = 'audio';
+      body = body || '[رسالة صوتية]';
+    }
+
+    if (!body && !mediaUrl) return;
+
+    const customer = findOrCreateCustomer({
+      phone: normalizePhone(remoteJid),
+      jid: remoteJid,
+      name: msg.pushName || '',
+    });
+
+    await this.ingestCustomerMessage({ customer, body, mediaUrl, mediaType });
+  }
+
+  async ingestCustomerMessage({ customer, body, mediaUrl = '', mediaType = 'text' }) {
+    // 1. Save incoming customer message
+    db.prepare(`
+      INSERT INTO messages (customer_id, direction, body, media_url, media_type, status, is_ai)
+      VALUES (?, 'in', ?, ?, ?, 'received', 0)
+    `).run(customer.id, body || '', mediaUrl || '', mediaType || 'text');
+
+    db.prepare("UPDATE customers SET updated_at = datetime('now','localtime') WHERE id = ?").run(customer.id);
+
+    const settings = getSettings();
+    const botMode = settings.bot_mode || 'approve';
+
+    // Respect global manual pause or per-customer AI handoff
+    if (botMode === 'manual' || !customer.ai_enabled) {
+      return { handled: false, reason: 'manual_mode' };
+    }
+
+    // 2. Run AI analysis & pricing engine
+    const result = await processCustomerMessage({ customer, body, mediaUrl, mediaType });
+
+    // 3. Decide: auto-send vs save as approval draft
+    const shouldAutoSend = botMode === 'auto' && !result.analysis?.needs_red_price;
+
+    if (shouldAutoSend) {
+      const sendRes = await this.sendMessage(customer, result.replyText, {
+        isAi: true,
+        analysisJson: JSON.stringify(result.analysis || {}),
+      });
+      return { handled: true, mode: 'auto', result, message: sendRes.message };
+    } else {
+      const ins = db
+        .prepare(`
+          INSERT INTO messages (customer_id, direction, body, media_type, ai_analysis_json, status, is_ai)
+          VALUES (?, 'out', ?, 'text', ?, 'draft', 1)
+        `)
+        .run(customer.id, result.replyText, JSON.stringify(result.analysis || {}));
+      const draftMsg = db.prepare('SELECT * FROM messages WHERE id = ?').get(ins.lastInsertRowid);
+      return { handled: true, mode: 'draft', result, message: draftMsg };
+    }
+  }
+
+  async sendTextToWhatsApp(customer, text) {
+    const settings = getSettings();
+
+    // Option A: Official Meta Cloud API
+    if (settings.whatsapp_provider === 'cloud_api' && settings.whatsapp_cloud_token && settings.whatsapp_cloud_phone_id) {
+      const res = await fetch(
+        `https://graph.facebook.com/v21.0/${settings.whatsapp_cloud_phone_id}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${settings.whatsapp_cloud_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: normalizePhone(customer.phone),
+            type: 'text',
+            text: { body: text },
+          }),
+        }
+      );
+      if (!res.ok) {
+        const errBody = await res.text();
+        throw new Error(`Meta Cloud API error: ${errBody}`);
+      }
+      return { delivered: true, channel: 'cloud_api' };
+    }
+
+    // Option B: Direct Baileys socket
+    if (this.sock && this.status === 'connected') {
+      const jid = customer.jid || `${normalizePhone(customer.phone)}@s.whatsapp.net`;
+      await this.sock.sendPresenceUpdate('composing', jid).catch(() => {});
+      await new Promise((r) => setTimeout(r, 900));
+      await this.sock.sendMessage(jid, { text });
+      await this.sock.sendPresenceUpdate('paused', jid).catch(() => {});
+      return { delivered: true, channel: 'baileys' };
+    }
+
+    // Local / Offline mode (recorded in app chat even when WhatsApp is not paired yet)
+    return { delivered: false, channel: 'local_only' };
+  }
+
+  async sendMessage(customer, text, { isAi = false, analysisJson = '' } = {}) {
+    let delivery = { delivered: false, channel: 'local_only' };
+    try {
+      delivery = await this.sendTextToWhatsApp(customer, text);
+    } catch (err) {
+      console.error('[WhatsApp] Send failed:', err.message);
+      delivery = { delivered: false, channel: 'error', error: err.message };
+    }
+
+    const ins = db
+      .prepare(`
+        INSERT INTO messages (customer_id, direction, body, media_type, ai_analysis_json, status, is_ai)
+        VALUES (?, 'out', ?, 'text', ?, 'sent', ?)
+      `)
+      .run(customer.id, text, analysisJson, isAi ? 1 : 0);
+
+    db.prepare("UPDATE customers SET updated_at = datetime('now','localtime') WHERE id = ?").run(customer.id);
+    const saved = db.prepare('SELECT * FROM messages WHERE id = ?').get(ins.lastInsertRowid);
+    return { message: saved, delivery };
+  }
+
+  async approveDraft(messageId, editedBody = null) {
+    const msg = db.prepare('SELECT * FROM messages WHERE id = ?').get(messageId);
+    if (!msg) throw new Error('المسودة غير موجودة');
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(msg.customer_id);
+    const finalText = editedBody !== null && editedBody !== undefined ? editedBody : msg.body;
+
+    let delivery = { delivered: false, channel: 'local_only' };
+    try {
+      delivery = await this.sendTextToWhatsApp(customer, finalText);
+    } catch (err) {
+      delivery = { delivered: false, channel: 'error', error: err.message };
+    }
+
+    db.prepare("UPDATE messages SET body = ?, status = 'sent' WHERE id = ?").run(finalText, messageId);
+    const updated = db.prepare('SELECT * FROM messages WHERE id = ?').get(messageId);
+    return { message: updated, delivery };
+  }
+}
+
+export const whatsappManager = new WhatsAppManager();

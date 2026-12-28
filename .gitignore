@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Local database, WhatsApp auth session, and uploaded customer photos (NEVER commit!)
+data/
+
+# Private exported WhatsApp chat samples (NEVER commit!)
+chat-samples/*.txt
+chat-samples/*.zip
+chat-samples/*.csv
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
