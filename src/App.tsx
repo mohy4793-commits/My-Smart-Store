@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { DashboardData } from './types';
-import { apiFetch } from './api';
+import { apiFetch, isStaticPreviewMode } from './api';
 import DashboardView from './components/DashboardView';
 import ChatsView from './components/ChatsView';
 import CustomersView from './components/CustomersView';
@@ -179,6 +179,21 @@ export default function App() {
         )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {isStaticPreviewMode && (
+            <div className="mb-5 p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs flex flex-wrap items-center justify-between gap-2 no-print">
+              <div>
+                <strong>🌐 وضع المعاينة التفاعلية في المتصفح:</strong> يمكنك الآن تجربة جميع الشاشات والحاسبات والفرز بالكاميرا مباشرةً (تُحفظ تجربتك داخل المتصفح). لتشغيل <strong>ربط واتساب الفعلي بـ QR</strong> حمّل النسخة الكاملة على الكمبيوتر.
+              </div>
+              <a
+                href="https://github.com/mohy4793-commits/My-Smart-Store"
+                target="_blank"
+                rel="noreferrer"
+                className="shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 rounded-xl font-bold"
+              >
+                تحميل النسخة الكاملة من GitHub
+              </a>
+            </div>
+          )}
           {tab === 'dashboard' && (
             <DashboardView data={dashboard} onRefresh={refreshDashboard} onNavigate={navigate} />
           )}

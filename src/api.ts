@@ -1,18 +1,41 @@
+import { handleDemoRequest } from './demoStore';
+
+export let isStaticPreviewMode = false;
+
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
+  const isGitHubPages = typeof window !== 'undefined' && window.location.hostname.endsWith('github.io');
+  if (isGitHubPages || isStaticPreviewMode) {
+    isStaticPreviewMode = true;
+    return (await handleDemoRequest(url, options)) as T;
+  }
+
   const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = isFormData
     ? {}
     : { 'Content-Type': 'application/json' };
 
-  const res = await fetch(url, {
-    ...options,
-    headers: { ...headers, ...(options.headers as Record<string, string>) },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+  try {
+    const res = await fetch(url, {
+      ...options,
+      headers: { ...headers, ...(options.headers as Record<string, string>) },
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      isStaticPreviewMode = true;
+      return (await handleDemoRequest(url, options)) as T;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data as T;
+  } catch (err: any) {
+    if (err instanceof TypeError) {
+      isStaticPreviewMode = true;
+      return (await handleDemoRequest(url, options)) as T;
+    }
+    throw err;
   }
-  return data as T;
 }
 
 export function fmtSar(n?: number) {
