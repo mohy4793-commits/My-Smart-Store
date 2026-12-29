@@ -4,12 +4,13 @@ import {
   Wifi,
   WifiOff,
   Save,
-  Sparkles,
   Trash2,
-  RotateCcw,
   CheckCircle2,
   RefreshCw,
   ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { SettingsMap, WhatsAppStatus } from '../types';
 import { apiFetch } from '../api';
@@ -24,6 +25,7 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [waBusy, setWaBusy] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   async function load() {
     const [s, w] = await Promise.all([
@@ -93,16 +95,10 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
     }
   }
 
-  async function handleClearDemo() {
-    if (!confirm('هل تريد مسح البيانات التجريبية والبدء بزبونات حقيقية؟')) return;
-    await apiFetch('/api/demo/clear', { method: 'POST' });
-    setSavedMsg('تم مسح البيانات التجريبية بنجاح ✓');
-    onGlobalRefresh();
-  }
-
-  async function handleRestoreDemo() {
-    await apiFetch('/api/demo/restore', { method: 'POST' });
-    setSavedMsg('تمت استعادة البيانات التجريبية ✓');
+  async function handleResetStore() {
+    if (!confirm('هل تريدين مسح جميع بيانات الزبونات والطلبات والبدء من الصفر؟ لا يمكن التراجع عن هذه الخطوة.')) return;
+    await apiFetch('/api/store/reset', { method: 'POST' });
+    setSavedMsg('تمت إعادة ضبط بيانات المتجر بنجاح ✓');
     onGlobalRefresh();
   }
 
@@ -111,9 +107,9 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-extrabold text-slate-900">إعدادات الربط مع واتساب والتسعير والذكاء الاصطناعي</h1>
+        <h1 className="text-xl font-extrabold text-slate-900">إعدادات المتجر وربط واتساب</h1>
         <p className="text-xs text-slate-500">
-          اربطي رقم واتساب الأعمال بمسح QR، واضبطي سعر صرف الريال السعودي واليمني والعمولة ومفتاح الذكاء الاصطناعي في أي وقت
+          اربطي حساب واتساب الأعمال واضبطي أسعار الصرف ونسبة العمولة وأسلوب الردود التلقائية
         </p>
       </div>
 
@@ -199,10 +195,10 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
             <div className="space-y-2 text-sm text-slate-700">
               <div className="font-extrabold text-slate-900 text-base">خطوات ربط واتساب الأعمال خلال 10 ثوانٍ:</div>
               <ol className="list-decimal list-inside space-y-1.5 text-xs leading-relaxed">
-                <li>افتحي تطبيق <strong>واتساب الأعمال</strong> على جوال TECNO SPARK Slim.</li>
+                <li>افتحي تطبيق <strong>واتساب الأعمال</strong> على الجوال.</li>
                 <li>اضغطي على النقاط الثلاث (⋮) أعلى اليسار ← <strong>الأجهزة المرتبطة (Linked Devices)</strong>.</li>
                 <li>اضغطي <strong>ربط جهاز (Link a Device)</strong> ثم امسحي رمز QR الظاهر أمامك.</li>
-                <li>سيبدأ التطبيق فوراً باستقبال رسائل وصور الزبونات والرد عليها حسب الوضع الذي تختارينه!</li>
+                <li>سيبدأ التطبيق فوراً باستقبال رسائل وصور الزبونات والرد عليها حسب الوضع الذي تختارينه.</li>
               </ol>
             </div>
           </div>
@@ -323,43 +319,6 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
               </select>
             </div>
           </div>
-        </div>
-
-        {/* AI (Gemini) & Official Cloud API Optional Settings */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-rose-600" />
-            <h2 className="font-extrabold text-base text-slate-900">إعدادات الذكاء الاصطناعي (Gemini API — اختياري لاحقاً)</h2>
-          </div>
-          <p className="text-xs text-slate-500">
-            التطبيق يعمل حالياً بالمحرك العربي المحلي المدمج بدون مفتاح API. وعندما تضيفين مفتاح <strong>Gemini API</strong> هنا لاحقاً، تتفعل تلقائياً ميزة <strong>قراءة صور الزبونات بالرؤية الحاسوبية (Vision AI)</strong> لاستخراج السعر الأحمر وكود SKU ومطابقة منتجات التجار بالصورة!
-          </p>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">مفتاح Gemini API (يمكن إضافته لاحقاً)</label>
-              <input
-                type="password"
-                placeholder="AIzaSy..."
-                value={settings.gemini_api_key}
-                onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">نموذج Gemini المعتمد</label>
-              <select
-                value={settings.gemini_model}
-                onChange={(e) => setSettings({ ...settings, gemini_model: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
-              >
-                <option value="gemini-helium">gemini-helium (سريع وموصى به)</option>
-                <option value="gemini-4-neon">gemini-4-neon (ذكاء فائق)</option>
-                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (أسرع وأوفر)</option>
-              </select>
-            </div>
-          </div>
-
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">رسالة الترحيب التلقائية للزبونات الجدد</label>
             <textarea
@@ -369,45 +328,99 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
+        </div>
 
-          {/* Optional Official Meta Cloud API Switch */}
-          <div className="pt-4 border-t border-slate-100 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>طريقة الربط مع واتساب:</span>
-              <select
-                value={settings.whatsapp_provider}
-                onChange={(e) => setSettings({ ...settings, whatsapp_provider: e.target.value as any })}
-                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold bg-slate-50"
-              >
-                <option value="baileys">ربط مباشر بـ QR Code (Baileys — الأسرع على نفس الجوال)</option>
-                <option value="cloud_api">واجهة Meta Cloud API الرسمية</option>
-              </select>
-            </div>
+        {/* Collapsible Advanced Technical Settings (Hidden by default for clean end-user UX) */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowAdvanced(!showAdvanced)}
+            className="w-full px-6 py-4 flex items-center justify-between text-right hover:bg-slate-50 transition cursor-pointer"
+          >
+            <span className="flex items-center gap-2 font-bold text-sm text-slate-700">
+              <SlidersHorizontal className="w-4 h-4 text-slate-500" />
+              إعدادات متقدمة (مفتاح الذكاء الاصطناعي والربط الرسمي)
+            </span>
+            {showAdvanced ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+          </button>
 
-            {settings.whatsapp_provider === 'cloud_api' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <input
-                  placeholder="Meta Permanent Access Token"
-                  value={settings.whatsapp_cloud_token}
-                  onChange={(e) => setSettings({ ...settings, whatsapp_cloud_token: e.target.value })}
-                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
-                />
-                <input
-                  placeholder="Phone Number ID"
-                  value={settings.whatsapp_cloud_phone_id}
-                  onChange={(e) => setSettings({ ...settings, whatsapp_cloud_phone_id: e.target.value })}
-                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
-                />
-                <input
-                  placeholder="Webhook Verify Token"
-                  value={settings.whatsapp_cloud_verify_token}
-                  onChange={(e) => setSettings({ ...settings, whatsapp_cloud_verify_token: e.target.value })}
-                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
-                />
+          {showAdvanced && (
+            <div className="px-6 pb-6 pt-2 border-t border-slate-100 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">مفتاح Gemini API (لتحليل الصور بالرؤية الذكية)</label>
+                  <input
+                    type="password"
+                    placeholder="AIzaSy..."
+                    value={settings.gemini_api_key}
+                    onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">نموذج التحليل الذكي</label>
+                  <select
+                    value={settings.gemini_model}
+                    onChange={(e) => setSettings({ ...settings, gemini_model: e.target.value })}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono"
+                  >
+                    <option value="gemini-helium">gemini-helium</option>
+                    <option value="gemini-4-neon">gemini-4-neon</option>
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                  </select>
+                </div>
               </div>
-            )}
-          </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>طريقة الربط مع واتساب:</span>
+                  <select
+                    value={settings.whatsapp_provider}
+                    onChange={(e) => setSettings({ ...settings, whatsapp_provider: e.target.value as any })}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold bg-slate-50"
+                  >
+                    <option value="baileys">ربط مباشر بـ QR Code</option>
+                    <option value="cloud_api">واجهة Meta Cloud API الرسمية</option>
+                  </select>
+                </div>
+
+                {settings.whatsapp_provider === 'cloud_api' && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                    <input
+                      placeholder="Meta Permanent Access Token"
+                      value={settings.whatsapp_cloud_token}
+                      onChange={(e) => setSettings({ ...settings, whatsapp_cloud_token: e.target.value })}
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
+                    />
+                    <input
+                      placeholder="Phone Number ID"
+                      value={settings.whatsapp_cloud_phone_id}
+                      onChange={(e) => setSettings({ ...settings, whatsapp_cloud_phone_id: e.target.value })}
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
+                    />
+                    <input
+                      placeholder="Webhook Verify Token"
+                      value={settings.whatsapp_cloud_verify_token}
+                      onChange={(e) => setSettings({ ...settings, whatsapp_cloud_verify_token: e.target.value })}
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleResetStore}
+                  className="flex items-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-700 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  إعادة ضبط جميع بيانات المتجر
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {savedMsg && (
@@ -417,34 +430,15 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
           <button
             type="submit"
             disabled={saving}
             className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white px-6 py-3 rounded-xl font-extrabold text-sm shadow-sm cursor-pointer disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            {saving ? 'جاري الحفظ...' : 'حفظ جميع الإعدادات'}
+            {saving ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
           </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleClearDemo}
-              className="flex items-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-700 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              مسح البيانات التجريبية
-            </button>
-            <button
-              type="button"
-              onClick={handleRestoreDemo}
-              className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              استعادة أمثلة تجريبية
-            </button>
-          </div>
         </div>
       </form>
     </div>

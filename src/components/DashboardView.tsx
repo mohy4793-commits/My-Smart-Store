@@ -9,7 +9,6 @@ import {
   X,
   QrCode,
   Wifi,
-  WifiOff,
   Calculator,
   Copy,
   AlertCircle,
@@ -85,16 +84,11 @@ export default function DashboardView({ data, onRefresh, onNavigate }: Props) {
           <div>
             <div className="flex items-center gap-2 text-rose-100 text-sm mb-1">
               <Sparkles className="w-4 h-4" />
-              <span>لوحة إدارة المتجر والربط الذكي بالواتساب</span>
+              <span>لوحة إدارة المتجر والطلبات</span>
             </div>
             <h1 className="text-2xl font-extrabold">{settings.store_name}</h1>
             <p className="text-rose-100 text-sm mt-1">
-              سعر الصرف المعتمد حالياً: <strong>1 ريال سعودي = {settings.sar_to_yer_rate} ريال يمني</strong>
-              {!settings.has_gemini_key && (
-                <span className="mr-2 inline-flex items-center gap-1 bg-white/15 px-2 py-0.5 rounded-full text-xs">
-                  يعمل بالمحرك المحلي (يمكنك إضافة مفتاح Gemini لاحقاً من الإعدادات)
-                </span>
-              )}
+              سعر الصرف المعتمد: <strong>1 ريال سعودي = {settings.sar_to_yer_rate} ريال يمني</strong>
             </p>
           </div>
 
@@ -239,13 +233,24 @@ export default function DashboardView({ data, onRefresh, onNavigate }: Props) {
           {recentDrafts.length === 0 ? (
             <div className="text-center py-10 bg-slate-50 rounded-xl border border-dashed border-slate-200">
               <Sparkles className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="text-sm font-semibold text-slate-500">لا توجد مسودات ردود معلّقة حالياً</p>
-              <button
-                onClick={() => onNavigate('chats')}
-                className="mt-3 text-xs bg-rose-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-rose-700 cursor-pointer"
-              >
-                جرّبي محاكي الواتساب الآن
-              </button>
+              <p className="text-sm font-semibold text-slate-600">لا توجد ردود بانتظار الموافقة حالياً</p>
+              <p className="text-xs text-slate-400 mt-1">
+                ستظهر هنا الردود التلقائية المقترحة فور وصول رسائل جديدة من الزبونات
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button
+                  onClick={() => onNavigate('customers')}
+                  className="text-xs bg-rose-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-rose-700 cursor-pointer"
+                >
+                  إضافة زبونة وطلب جديد
+                </button>
+                <button
+                  onClick={() => onNavigate('chats')}
+                  className="text-xs bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg font-bold hover:bg-slate-50 cursor-pointer"
+                >
+                  فتح المحادثات
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-3">
@@ -373,34 +378,15 @@ export default function DashboardView({ data, onRefresh, onNavigate }: Props) {
           <div className="mt-4 pt-4 border-t border-slate-100 flex items-start gap-2 text-xs text-slate-500">
             <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
             <span>
-              تقدري أيضاً تلصقي رابط شي إن مباشرة في صفحة{' '}
+              للصق رابط أو كود قطعة شي إن وإضافتها مباشرة لسلة أي زبونة، افتحي صفحة{' '}
               <button onClick={() => onNavigate('shein')} className="text-rose-600 font-bold underline cursor-pointer">
                 تسعير شي إن
-              </button>{' '}
-              أو تستخدمي إضافة كروم لجلب السعر الأحمر بالكوبون بضغطة واحدة.
+              </button>
+              .
             </span>
           </div>
         </div>
       </div>
-
-      {/* Quick Connection Note if Disconnected */}
-      {whatsapp.status !== 'connected' && (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <WifiOff className="w-5 h-5 text-amber-600 shrink-0" />
-            <div className="text-sm text-amber-900">
-              <strong>واتساب غير مربوط بعد:</strong> يمكنك تجربة كل مميزات البوت الآن عبر{' '}
-              <strong>محاكي المحادثات</strong>، أو ربط رقم واتساب الأعمال الفعلي خلال 10 ثوانٍ بمسح رمز QR من صفحة الإعدادات.
-            </div>
-          </div>
-          <button
-            onClick={() => onNavigate('settings')}
-            className="shrink-0 bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
-          >
-            ربط واتساب الآن
-          </button>
-        </div>
-      )}
     </div>
   );
 }

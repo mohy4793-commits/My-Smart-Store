@@ -13,7 +13,7 @@ import {
   getActiveBatch,
   getCustomerSummary,
   clearDemoData,
-  seedDemoDataIfEmpty,
+  resetAllStoreData,
 } from './db.mjs';
 import { calculateSheinPricing, buildQuoteReplyAr, buildInvoiceTextAr, formatDualPrice } from './pricing.mjs';
 import { lookupSheinProduct } from './shein.mjs';
@@ -724,8 +724,8 @@ app.post('/api/demo/clear', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/demo/restore', (req, res) => {
-  seedDemoDataIfEmpty();
+app.post('/api/store/reset', (req, res) => {
+  resetAllStoreData();
   res.json({ ok: true });
 });
 

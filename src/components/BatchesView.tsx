@@ -90,6 +90,22 @@ export default function BatchesView({ onGlobalRefresh }: Props) {
       </div>
 
       <div className="space-y-5">
+        {batches.length === 0 && (
+          <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+            <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+            <p className="text-sm font-bold text-slate-600">لا توجد دفعات شراء حالياً</p>
+            <p className="text-xs text-slate-400 mt-1">
+              تُنشأ الدفعات تلقائياً عند اعتماد أول طلب زبونة، أو يمكنكِ فتح دفعة جديدة الآن
+            </p>
+            <button
+              onClick={() => setShowNew(true)}
+              className="mt-4 inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              فتح أول دفعة شراء
+            </button>
+          </div>
+        )}
         {batches.map((b) => {
           const suppliers = Array.from(new Set(b.items.map((i) => i.supplier_name || 'SHEIN')));
           return (

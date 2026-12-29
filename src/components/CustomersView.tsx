@@ -188,6 +188,17 @@ export default function CustomersView({ onGlobalRefresh }: Props) {
             className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs mb-3 focus:outline-none focus:ring-2 focus:ring-rose-500"
           />
           <div className="flex-1 overflow-y-auto custom-scroll space-y-2">
+            {filtered.length === 0 && (
+              <div className="text-center py-10 text-xs text-slate-400 space-y-2">
+                <p className="font-semibold text-slate-500">لا توجد زبونات مسجلات بعد</p>
+                <button
+                  onClick={() => setShowAddCust(true)}
+                  className="bg-rose-600 text-white px-3.5 py-1.5 rounded-xl font-bold cursor-pointer"
+                >
+                  + إضافة أول زبونة
+                </button>
+              </div>
+            )}
             {filtered.map((c) => (
               <button
                 key={c.id}

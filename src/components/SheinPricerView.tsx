@@ -7,7 +7,6 @@ import {
   Send,
   ExternalLink,
   AlertTriangle,
-  Chrome,
   Check,
 } from 'lucide-react';
 import { Customer } from '../types';
@@ -198,17 +197,6 @@ export default function SheinPricerView({ onGlobalRefresh }: Props) {
               <div>{result.info.error}</div>
             </div>
           )}
-
-          {/* Chrome Extension Tip Box */}
-          <div className="mt-5 p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
-            <Chrome className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
-            <div className="text-xs text-slate-600 leading-relaxed">
-              <div className="font-bold text-slate-900 mb-0.5">
-                إضافة كروم مرفقة جاهزة (للالتقاط المباشر بالسعر الأحمر بالكوبون!)
-              </div>
-              تجد داخل مجلد المشروع مجلد <code className="bg-white px-1.5 py-0.5 rounded border">shein-chrome-extension</code> — حمّليه في Google Chrome ليظهر زر وردي فوق كل منتج في شي إن يحسب السعر الأحمر الفعلي داخل حسابك وينسخ الرد بضغطة زر!
-            </div>
-          </div>
         </div>
 
         {/* Result Breakdown Card */}
@@ -268,17 +256,23 @@ export default function SheinPricerView({ onGlobalRefresh }: Props) {
               {/* Assign to customer */}
               <div className="space-y-2.5 pt-2 border-t border-slate-100">
                 <label className="block text-xs font-bold text-slate-600">اختاري الزبونة:</label>
-                <select
-                  value={selectedCustomerId}
-                  onChange={(e) => setSelectedCustomerId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                >
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      كيس #{c.bag_number} — {c.name} ({c.phone})
-                    </option>
-                  ))}
-                </select>
+                {customers.length === 0 ? (
+                  <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                    أضيفي زبونة أولاً من صفحة «سلال الزبونات والفواتير» لتتمكني من إضافة القطع لسلتها.
+                  </div>
+                ) : (
+                  <select
+                    value={selectedCustomerId}
+                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        كيس #{c.bag_number} — {c.name} ({c.phone})
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <button

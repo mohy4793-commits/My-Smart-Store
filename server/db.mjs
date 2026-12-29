@@ -270,115 +270,7 @@ export function getCustomerSummary(customerId) {
 }
 
 export function seedDemoDataIfEmpty() {
-  const existing = db.prepare('SELECT COUNT(*) AS c FROM customers').get();
-  if (Number(existing?.c || 0) > 0) return;
-
-  const b1 = db
-    .prepare("INSERT INTO batches (name, source_type, supplier_name, status, coupon_discount_sar, extra_shipping_sar, notes, is_demo) VALUES (?, 'shein', 'SHEIN', 'arrived', 45, 25, 'وصلت الشحنة وجاهزة للفرز بالكاميرا', 1)")
-    .run('دفعة شي إن #1 (وصلت للفرز)').lastInsertRowid;
-
-  const b2 = db
-    .prepare("INSERT INTO batches (name, source_type, supplier_name, status, is_demo) VALUES (?, 'shein', 'SHEIN', 'collecting', 1)")
-    .run('دفعة شي إن #2 (جاري التجميع)').lastInsertRowid;
-
-  const b3 = db
-    .prepare("INSERT INTO batches (name, source_type, supplier_name, status, is_demo) VALUES (?, 'supplier', 'تاجر أدوات المنزل والتجميل', 'collecting', 1)")
-    .run('دفعة التجار المحليين #1').lastInsertRowid;
-
-  const c1 = db
-    .prepare("INSERT INTO customers (phone, jid, name, bag_number, city, notes, ai_enabled, is_demo) VALUES ('967771234501', '967771234501@s.whatsapp.net', 'أم سارة الحمادي', 1, 'صنعاء', 'زبونة دائمة - تفضل الدفع بالريال اليمني', 1, 1)")
-    .run().lastInsertRowid;
-
-  const c2 = db
-    .prepare("INSERT INTO customers (phone, jid, name, bag_number, city, notes, ai_enabled, is_demo) VALUES ('967772345602', '967772345602@s.whatsapp.net', 'نورة الأصبحي', 2, 'عدن', 'تفضل الدفع بالريال السعودي', 1, 1)")
-    .run().lastInsertRowid;
-
-  const c3 = db
-    .prepare("INSERT INTO customers (phone, jid, name, bag_number, city, notes, ai_enabled, is_demo) VALUES ('967773456703', '967773456703@s.whatsapp.net', 'أم عبدالله', 3, 'مأرب', 'تطلب أدوات منزلية ومستحضرات تجميل', 1, 1)")
-    .run().lastInsertRowid;
-
-  // Demo wholesaler catalog items (homeware & cosmetics)
-  const insertCat = db.prepare(`
-    INSERT INTO catalog_items (title, category, supplier_name, supplier_phone, sku, cost_sar, sell_sar, cost_yer, sell_yer, image_url, keywords, in_stock, is_demo)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 1, 1)
-  `);
-  insertCat.run('طقم منظمات مطبخ أكريليك 6 قطع', 'أدوات منزلية', 'مؤسسة البيت الأنيق', '967770001111', 'HM-101', 42, 55, 22260, 29200, 'منظمات,مطبخ,أكريليك,علب,بهارات');
-  insertCat.run('مقلاة هوائية سيراميك غير لاصقة 28 سم', 'أدوات منزلية', 'مؤسسة البيت الأنيق', '967770001111', 'HM-102', 65, 82, 34450, 43500, 'مقلاة,طاوة,سيراميك,طبخ,مطبخ');
-  insertCat.run('سيروم فيتامين سي الأصلي لتفتيح البشرة 30 مل', 'أدوات تجميل', 'تاجر الجمال للتجميل', '967770002222', 'BT-201', 28, 38, 14840, 20100, 'سيروم,فيتامين سي,بشرة,تفتيح,تجميل');
-  insertCat.run('طقم أرواج مات ثابتة 6 ألوان نود', 'أدوات تجميل', 'تاجر الجمال للتجميل', '967770002222', 'BT-202', 35, 48, 18550, 25400, 'روج,أرواج,مكياج,شفاه,نود,تجميل');
-  insertCat.run('مرطب وملمع شفاه كوري بالكولاجين', 'عطور وعناية', 'تاجر الجمال للتجميل', '967770002222', 'BT-203', 18, 25, 9540, 13300, 'مرطب,شفاه,كوري,كولاجين,قلوس');
-
-  // Demo order items (some arrived ready for barcode sorting, some collecting!)
-  const insertItem = db.prepare(`
-    INSERT INTO order_items (
-      customer_id, batch_id, source_type, supplier_name, title, sku, product_url, image_url,
-      size, color, quantity, original_price_sar, red_price_sar, commission_sar, shipping_sar,
-      unit_cost_sar, unit_sell_sar, unit_sell_yer, total_sell_sar, total_sell_yer, status, notes, is_demo
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-  `);
-
-  insertItem.run(
-    c1, b1, 'shein', 'SHEIN', 'فستان سهرة ناعم بكسرات - شي إن', 'sz240815482910',
-    'https://ar.shein.com/item-sz240815482910.html', 'M', 'بيج فاتح', 1,
-    110, 78, 11.7, 8, 78, 97.7, 51800, 97.7, 51800, 'arrived', 'جاهز للفرز - جربي مسح الكود sz240815482910'
-  );
-  insertItem.run(
-    c1, b1, 'shein', 'SHEIN', 'حقيبة يد جلدية أنيقة مع سلسلة ذهبية', 'sg240902119384',
-    'https://ar.shein.com/item-sg240902119384.html', 'مقاس واحد', 'أسود', 1,
-    68, 49, 7.35, 8, 49, 64.35, 34100, 64.35, 34100, 'arrived', 'جاهز للفرز - كود sg240902119384'
-  );
-  insertItem.run(
-    c2, b1, 'shein', 'SHEIN', 'طقم بيجامة قطن نسائي مريح قطعتين', 'si241011774520',
-    'https://ar.shein.com/item-si241011774520.html', 'L', 'وردي هادئ', 2,
-    85, 58, 8.7, 8, 58, 74.7, 39600, 149.4, 79200, 'arrived', 'قطعتان لنورة - كود si241011774520'
-  );
-  insertItem.run(
-    c2, b2, 'shein', 'SHEIN', 'حذاء رياضي نسائي خفيف للمشي', 'sx241120334812',
-    'https://ar.shein.com/item-sx241120334812.html', '38', 'أبيض', 1,
-    120, 84, 12.6, 8, 84, 104.6, 55400, 104.6, 55400, 'confirmed', 'ضمن الدفعة الجديدة'
-  );
-  insertItem.run(
-    c3, b3, 'supplier', 'مؤسسة البيت الأنيق', 'طقم منظمات مطبخ أكريليك 6 قطع', 'HM-101',
-    '', 'قياسي', 'شفاف', 2,
-    55, 42, 13, 0, 42, 55, 29200, 110, 58400, 'confirmed', 'طلب تاجر محلي'
-  );
-  insertItem.run(
-    c3, b3, 'supplier', 'تاجر الجمال للتجميل', 'سيروم فيتامين سي الأصلي لتفتيح البشرة 30 مل', 'BT-201',
-    '', '30ml', '-', 1,
-    38, 28, 10, 0, 28, 38, 20100, 38, 20100, 'confirmed', 'طلب أدوات تجميل'
-  );
-
-  // Demo deposit payments
-  const insertPay = db.prepare(`
-    INSERT INTO payments (customer_id, amount_sar, amount_yer, currency, method, note, is_demo)
-    VALUES (?, ?, ?, ?, ?, ?, 1)
-  `);
-  insertPay.run(c1, 94.34, 50000, 'YER', 'كريمي', 'عربون مقدم عبر الكريمي');
-  insertPay.run(c2, 100, 53000, 'SAR', 'حوالة', 'عربون بالريال السعودي');
-
-  // Demo WhatsApp messages (including a pending AI draft ready for wife's 1-click approval!)
-  const insertMsg = db.prepare(`
-    INSERT INTO messages (customer_id, direction, body, media_type, ai_analysis_json, status, is_ai, is_demo)
-    VALUES (?, ?, ?, 'text', ?, ?, ?, 1)
-  `);
-  insertMsg.run(c1, 'in', 'السلام عليكم يا أختي، كم وصل إجمالي حسابي مع العربون؟', '', 'received', 0);
-  insertMsg.run(
-    c1,
-    'out',
-    'وعليكم السلام أهلاً أم سارة 🌸\nإجمالي طلباتك: 162.05 ر.س (85,900 ر.ي)\nالمدفوع (عربون): 50,000 ر.ي (94.34 ر.س)\nالمتبقي عليكِ: 35,900 ر.ي (67.71 ر.س)\nوطلباتك وصلت وجاري فرزها الآن ✨',
-    JSON.stringify({ intent: 'check_balance', confidence: 0.98 }),
-    'draft',
-    1
-  );
-  insertMsg.run(c3, 'in', 'أبغى أضيف كمان طقم أرواج مات نود لطلبي بكم سعره؟', '', 'received', 0);
-  insertMsg.run(
-    c3,
-    'out',
-    'أهلاً أم عبدالله 🌸\nطقم أرواج مات ثابتة 6 ألوان نود (من تاجر الجمال للتجميل):\nالسعر: 48 ر.س (25,400 ر.ي)\nإذا تحبي أضيفه لسلتك ردي بـ «اعتمدي» 💄✨',
-    JSON.stringify({ intent: 'price_inquiry', matched_catalog_sku: 'BT-202', sell_sar: 48, sell_yer: 25400 }),
-    'draft',
-    1
-  );
+  // Production mode: start clean with zero fake customers, messages, or orders.
 }
 
 export function clearDemoData() {
@@ -390,4 +282,11 @@ export function clearDemoData() {
   db.exec('DELETE FROM customers WHERE is_demo = 1;');
 }
 
-seedDemoDataIfEmpty();
+export function resetAllStoreData() {
+  db.exec('DELETE FROM messages;');
+  db.exec('DELETE FROM payments;');
+  db.exec('DELETE FROM order_items;');
+  db.exec('DELETE FROM catalog_items;');
+  db.exec('DELETE FROM batches;');
+  db.exec('DELETE FROM customers;');
+}

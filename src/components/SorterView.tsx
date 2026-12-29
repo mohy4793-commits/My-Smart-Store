@@ -227,23 +227,6 @@ export default function SorterView({ onGlobalRefresh }: Props) {
                 بحث
               </button>
             </div>
-
-            {/* Quick demo test codes */}
-            {arrivedList.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                <span className="text-[11px] text-slate-400">أكواد جاهزة للتجربة:</span>
-                {arrivedList.slice(0, 3).map((it) => (
-                  <button
-                    key={it.id}
-                    type="button"
-                    onClick={() => lookupCode(it.sku || it.title)}
-                    className="text-[11px] font-mono bg-rose-50 text-rose-700 hover:bg-rose-100 px-2 py-0.5 rounded-md font-bold cursor-pointer"
-                  >
-                    {it.sku || it.title}
-                  </button>
-                ))}
-              </div>
-            )}
           </form>
         </div>
 

@@ -6,8 +6,7 @@ import {
   Check,
   X,
   Image as ImageIcon,
-  Sparkles,
-  FlaskConical,
+  Plus,
   RefreshCw,
   ShoppingBag,
   PauseCircle,
@@ -30,10 +29,10 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
   const [draftEdits, setDraftEdits] = useState<Record<number, string>>({});
   const [sending, setSending] = useState(false);
 
-  // Simulator drawer state
+  // Manual incoming message entry state
   const [showSim, setShowSim] = useState(false);
-  const [simName, setSimName] = useState('أم سارة الحمادي');
-  const [simPhone, setSimPhone] = useState('967771234501');
+  const [simName, setSimName] = useState('');
+  const [simPhone, setSimPhone] = useState('');
   const [simBody, setSimBody] = useState('');
   const [simFile, setSimFile] = useState<File | null>(null);
   const [simLoading, setSimLoading] = useState(false);
@@ -174,13 +173,16 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
               if (activeCustomer) {
                 setSimName(activeCustomer.name);
                 setSimPhone(activeCustomer.phone);
+              } else {
+                setSimName('');
+                setSimPhone('');
               }
               setShowSim(true);
             }}
             className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm cursor-pointer"
           >
-            <FlaskConical className="w-4 h-4" />
-            تجربة رسالة زبونة (محاكي الواتساب)
+            <Plus className="w-4 h-4" />
+            تسجيل رسالة / طلب زبونة
           </button>
           <button
             onClick={() => {
@@ -203,6 +205,11 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
             قائمة المحادثات ({chats.length})
           </div>
           <div className="flex-1 overflow-y-auto custom-scroll divide-y divide-slate-100">
+            {chats.length === 0 && (
+              <div className="p-8 text-center text-xs text-slate-400">
+                لا توجد محادثات بعد. ستظهر محادثات الزبونات هنا تلقائياً عند ربط واتساب أو تسجيل طلب جديد.
+              </div>
+            )}
             {chats.map((c) => (
               <button
                 key={c.id}
@@ -411,29 +418,24 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
         </div>
       </div>
 
-      {/* WhatsApp Incoming Message Simulator Modal */}
+      {/* Log New Customer Message / Order Modal */}
       {showSim && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-rose-600" />
-                <h3 className="font-extrabold text-slate-900">محاكي رسالة زبونة على واتساب</h3>
-              </div>
+              <h3 className="font-extrabold text-slate-900">تسجيل رسالة أو طلب زبونة</h3>
               <button onClick={() => setShowSim(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            <p className="text-xs text-slate-500">
-              جرّبي إرسال رسالة نصية أو رابط شي إن أو صورة منتج كأنك زبونة، وشاهدي كيف يفهم البوت الطلب ويسعّره بالريال السعودي واليمني ويضيفه للسلة!
-            </p>
 
             <form onSubmit={handleSimulateSubmit} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">اسم الزبونة</label>
                   <input
+                    required
+                    placeholder="اسم الزبونة"
                     value={simName}
                     onChange={(e) => setSimName(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
@@ -442,6 +444,8 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">رقم الواتساب</label>
                   <input
+                    required
+                    placeholder="9677..."
                     value={simPhone}
                     onChange={(e) => setSimPhone(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
@@ -450,40 +454,21 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">رسالة الزبونة (نص أو رابط شي إن)</label>
+                <label className="block text-xs font-bold text-slate-600 mb-1">نص الرسالة أو رابط المنتج</label>
                 <textarea
                   rows={3}
-                  placeholder="مثلاً: بكم سعر سيروم فيتامين سي؟ أو: اعتمدي مقاس M لون أسود، أو: كم حسابي؟"
+                  placeholder="أدخلي نص طلب الزبونة أو رابط شي إن أو استفسارها..."
                   value={simBody}
                   onChange={(e) => setSimBody(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 />
               </div>
 
-              {/* Quick preset prompts */}
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  'بكم سعر مقلاة سيراميك من أدوات المطبخ؟',
-                  'اعتمدي لي حبتين منها',
-                  'كم إجمالي حسابي والمتبقي؟',
-                  'وين وصلت طلبيتي؟',
-                ].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setSimBody(preset)}
-                    className="text-[11px] bg-slate-100 hover:bg-rose-50 hover:text-rose-700 px-2.5 py-1 rounded-lg font-semibold cursor-pointer"
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">إرفاق صورة منتج (اختياري)</label>
+                <label className="block text-xs font-bold text-slate-600 mb-1">إرفاق صورة المنتج (اختياري)</label>
                 <label className="flex items-center gap-2 border border-dashed border-slate-300 rounded-xl p-3 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer">
                   <ImageIcon className="w-4 h-4 text-rose-500" />
-                  <span>{simFile ? simFile.name : 'اختاري صورة منتج من شي إن أو تاجر...'}</span>
+                  <span>{simFile ? simFile.name : 'اختاري صورة المنتج...'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -498,7 +483,7 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
                 disabled={simLoading}
                 className="w-full bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-xl font-bold text-sm cursor-pointer disabled:opacity-50"
               >
-                {simLoading ? 'جاري التحليل بالذكاء الاصطناعي...' : 'إرسال الرسالة وتجربة رد البوت'}
+                {simLoading ? 'جاري التحليل وتجهيز الرد...' : 'حفظ وتحليل الطلب'}
               </button>
             </form>
           </div>
