@@ -58,7 +58,7 @@ jobs:
           go get go.mau.fi/whatsmeow@latest modernc.org/sqlite@latest
           go get -tool golang.org/x/mobile/cmd/gobind@latest
           go mod tidy
-          CGO_ENABLED=1 gomobile bind -v -target=android/arm64,android/arm -androidapi 23 -o ../waengine.aar .
+          CGO_ENABLED=1 gomobile bind -v -ldflags="-s -w" -target=android/arm64,android/arm -androidapi 23 -o ../waengine.aar .
           cd ..
           ls -lh waengine.aar
 
@@ -83,6 +83,12 @@ jobs:
             const fs = require("fs");
             const p = process.env.GRADLE_FILE;
             let g = fs.readFileSync(p, "utf8");
+            if (!g.includes("useLegacyPackaging")) {
+              g = g.replace(
+                "android {",
+                "android {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }"
+              );
+            }
             if (!g.includes("waengine.aar")) {
               g = g.replace(
                 "dependencies {",
@@ -190,6 +196,11 @@ jobs:
           echo "Built APK: $APK_PATH"
           cp "$APK_PATH" ../My-Smart-Store.apk
           ls -lh ../My-Smart-Store.apk
+
+          # Verify APK signature & manifest strictly with Android SDK build-tools
+          BUILD_TOOLS=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose ../My-Smart-Store.apk
+          "$BUILD_TOOLS/aapt2" dump badging ../My-Smart-Store.apk | head -n 30
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
