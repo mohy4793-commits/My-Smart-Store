@@ -89,7 +89,7 @@ class WhatsAppManager {
         auth: state,
         logger,
         printQRInTerminal: false,
-        browser: cleanPairingPhone ? Browsers.ubuntu('Chrome') : ['My Smart Store', 'Chrome', '131.0.0'],
+        browser: cleanPairingPhone ? ['Ubuntu', 'Chrome', '20.0.0'] : ['My Smart Store', 'Chrome', '131.0.0'],
         syncFullHistory: false,
       });
 
@@ -117,7 +117,7 @@ class WhatsAppManager {
               this.lastError = `تعذر إصدار كود الربط: ${e.message}`;
               this.status = 'disconnected';
             }
-          }, 1500);
+          }, 3000);
           return;
         }
 
@@ -153,7 +153,8 @@ class WhatsAppManager {
             this.lastError = 'تم تسجيل الخروج من واتساب. يرجى إعادة الربط مجدداً.';
           } else if (this.shouldReconnect) {
             this.status = 'connecting';
-            setTimeout(() => this.connect({ pairingPhone: '' }), 3000);
+            const delayMs = code === 515 ? 500 : 3000;
+            setTimeout(() => this.connect({ pairingPhone: '' }), delayMs);
           } else {
             this.status = 'disconnected';
           }

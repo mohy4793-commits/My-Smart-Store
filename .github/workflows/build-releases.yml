@@ -29,6 +29,38 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
+      - name: Setup Go for embedded whatsmeow WhatsApp engine
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Build native Android WhatsApp engine (waengine.aar via gomobile + whatsmeow)
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$NDK_DIR" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018"
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          echo "Go version: $(go version)"
+          echo "Using ANDROID_HOME=$ANDROID_HOME ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          gomobile init
+
+          cd android-engine
+          go get go.mau.fi/whatsmeow@latest modernc.org/sqlite@latest golang.org/x/mobile/bind@latest
+          go mod tidy
+          CGO_ENABLED=1 gomobile bind -v -target=android/arm64,android/arm -androidapi 24 -o ../waengine.aar .
+          cd ..
+          ls -lh waengine.aar
+
       - name: Install dependencies & build web bundle
         run: |
           npm ci --no-audit --no-fund
@@ -40,8 +72,25 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Configure Android permissions, icons, WhatsApp launch & WebView camera support
+      - name: Configure Android permissions, embedded whatsmeow engine, NotificationListener & icons
         run: |
+          # Embed compiled waengine.aar inside Android app libs & link in Gradle
+          mkdir -p android/app/libs
+          cp waengine.aar android/app/libs/waengine.aar
+
+          GRADLE_FILE="android/app/build.gradle" node -e '
+            const fs = require("fs");
+            const p = process.env.GRADLE_FILE;
+            let g = fs.readFileSync(p, "utf8");
+            if (!g.includes("waengine.aar")) {
+              g = g.replace(
+                "dependencies {",
+                "dependencies {\n    implementation files(\"libs/waengine.aar\")"
+              );
+            }
+            fs.writeFileSync(p, g, "utf8");
+          '
+
           MANIFEST="android/app/src/main/AndroidManifest.xml" node -e '
             const fs = require("fs");
             const p = process.env.MANIFEST;
@@ -49,13 +98,56 @@ jobs:
             if (!xml.includes("android.permission.CAMERA")) {
               xml = xml.replace(
                 "<application",
-                "    <uses-permission android:name=\"android.permission.CAMERA\" />\n    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n\n    <queries>\n        <package android:name=\"com.whatsapp\" />\n        <package android:name=\"com.whatsapp.w4b\" />\n        <intent>\n            <action android:name=\"android.intent.action.VIEW\" />\n            <data android:scheme=\"https\" />\n        </intent>\n        <intent>\n            <action android:name=\"android.intent.action.VIEW\" />\n            <data android:scheme=\"whatsapp\" />\n        </intent>\n    </queries>\n\n    <application"
+                [
+                  "    <uses-permission android:name=\"android.permission.CAMERA\" />",
+                  "    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />",
+                  "    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_DATA_SYNC\" />",
+                  "    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />",
+                  "    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />",
+                  "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />",
+                  "",
+                  "    <queries>",
+                  "        <package android:name=\"com.whatsapp\" />",
+                  "        <package android:name=\"com.whatsapp.w4b\" />",
+                  "        <intent>",
+                  "            <action android:name=\"android.intent.action.VIEW\" />",
+                  "            <data android:scheme=\"https\" />",
+                  "        </intent>",
+                  "        <intent>",
+                  "            <action android:name=\"android.intent.action.VIEW\" />",
+                  "            <data android:scheme=\"whatsapp\" />",
+                  "        </intent>",
+                  "    </queries>",
+                  "",
+                  "    <application"
+                ].join("\n")
               );
             }
             if (!xml.includes("android:usesCleartextTraffic")) {
               xml = xml.replace(
                 "<application",
                 "<application\n        android:usesCleartextTraffic=\"true\""
+              );
+            }
+            if (!xml.includes("WhatsAppForegroundService")) {
+              xml = xml.replace(
+                "</application>",
+                [
+                  "        <service",
+                  "            android:name=\".WhatsAppForegroundService\"",
+                  "            android:exported=\"false\"",
+                  "            android:foregroundServiceType=\"dataSync\" />",
+                  "        <service",
+                  "            android:name=\".WhatsAppNotificationService\"",
+                  "            android:label=\"متجري الذكي — ربط واتساب\"",
+                  "            android:permission=\"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE\"",
+                  "            android:exported=\"true\">",
+                  "            <intent-filter>",
+                  "                <action android:name=\"android.service.notification.NotificationListenerService\" />",
+                  "            </intent-filter>",
+                  "        </service>",
+                  "    </application>"
+                ].join("\n")
               );
             }
             fs.writeFileSync(p, xml, "utf8");
@@ -71,46 +163,10 @@ jobs:
             fi
           done
 
-          # Keep Capacitor BridgeWebChromeClient (file inputs + alerts) while granting WebView camera permissions
-          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
-          cat << 'EOF' > "$MAIN_ACT"
-          package com.mysmartstore.app;
-
-          import android.Manifest;
-          import android.content.pm.PackageManager;
-          import android.os.Bundle;
-          import android.webkit.PermissionRequest;
-          import android.webkit.WebSettings;
-          import androidx.core.app.ActivityCompat;
-          import androidx.core.content.ContextCompat;
-          import com.getcapacitor.BridgeActivity;
-          import com.getcapacitor.BridgeWebChromeClient;
-
-          public class MainActivity extends BridgeActivity {
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                          != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, 101);
-                  }
-              }
-
-              @Override
-              public void onStart() {
-                  super.onStart();
-                  if (this.bridge != null && this.bridge.getWebView() != null) {
-                      this.bridge.getWebView().getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-                      this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
-                          @Override
-                          public void onPermissionRequest(final PermissionRequest request) {
-                              runOnUiThread(() -> request.grant(request.getResources()));
-                          }
-                      });
-                  }
-              }
-          }
-          EOF
+          # Copy native Java classes (MainActivity, NativeWhatsAppPlugin, WhatsAppForegroundService, WhatsAppNotificationService)
+          JAVA_DIR=$(dirname "$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)")
+          cp android-native/*.java "$JAVA_DIR/"
+          ls -la "$JAVA_DIR"
 
       - name: Generate signing keystore & build signed Release APK
         run: |

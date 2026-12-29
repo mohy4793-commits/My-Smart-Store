@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { DashboardData } from './types';
 import { apiFetch } from './api';
+import { isNativeAndroid, startNativeIncomingBridge } from './nativeWhatsApp';
+import { ingestIncomingPhoneMessage } from './demoStore';
 import DashboardView from './components/DashboardView';
 import ChatsView from './components/ChatsView';
 import CustomersView from './components/CustomersView';
@@ -80,7 +82,16 @@ export default function App() {
   useEffect(() => {
     refreshDashboard();
     const interval = setInterval(refreshDashboard, 8000);
-    return () => clearInterval(interval);
+    const stopNative = isNativeAndroid()
+      ? startNativeIncomingBridge(async (msg) => {
+          const added = await ingestIncomingPhoneMessage(msg);
+          if (added) refreshDashboard();
+        })
+      : () => {};
+    return () => {
+      clearInterval(interval);
+      stopNative();
+    };
   }, []);
 
   function navigate(nextTab: string) {
@@ -91,7 +102,8 @@ export default function App() {
 
   const pendingDrafts = dashboard?.stats.pendingDrafts || 0;
   const awaitingSort = dashboard?.stats.awaitingSort || 0;
-  const isConnected = dashboard?.whatsapp.status === 'connected';
+  const isConnected =
+    dashboard?.whatsapp.status === 'connected' || Boolean(dashboard?.whatsapp.notificationGranted);
 
   return (
     <div className="min-h-screen flex bg-[#faf8f7] text-slate-900">

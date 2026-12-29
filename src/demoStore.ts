@@ -9,6 +9,15 @@ import {
   SettingsMap,
   WhatsAppStatus,
 } from './types';
+import {
+  isNativeAndroid,
+  fetchNativeWhatsAppStatus,
+  requestNativePairingCode,
+  requestNativeQrConnect,
+  disconnectNativeWhatsApp,
+  sendNativeWhatsAppMessage,
+  IncomingNativeMessage,
+} from './nativeWhatsApp';
 
 const STORAGE_KEY = 'my_smart_store_v2';
 
@@ -155,6 +164,110 @@ function readBody(options: RequestInit): Record<string, any> {
   }
 }
 
+export async function ingestIncomingPhoneMessage(incoming: IncomingNativeMessage): Promise<boolean> {
+  const st = loadState();
+  const cleanPhone = String(incoming.phone || '').replace(/\D+/g, '');
+  const displayName = (incoming.name || cleanPhone || 'زبونة').trim();
+  const text = String(incoming.body || '').trim();
+  if (!text && !incoming.mediaUrl) return false;
+
+  let c = st.customers.find(
+    (x) =>
+      (cleanPhone && x.phone === cleanPhone) ||
+      (incoming.jid && x.jid === incoming.jid) ||
+      x.name.trim().toLowerCase() === displayName.toLowerCase()
+  );
+
+  if (!c) {
+    const bag = Math.max(0, ...st.customers.map((x) => x.bag_number)) + 1;
+    c = {
+      id: ++st.nextId,
+      phone: cleanPhone || displayName,
+      jid: incoming.jid || (cleanPhone ? `${cleanPhone}@s.whatsapp.net` : ''),
+      name: displayName,
+      bag_number: bag,
+      city: '',
+      notes: '',
+      ai_enabled: 1,
+      created_at: nowStr(),
+      updated_at: nowStr(),
+    };
+    st.customers.push(c);
+  } else {
+    if (incoming.jid && !c.jid) c.jid = incoming.jid;
+    if (cleanPhone && (!c.phone || !/^\d+$/.test(c.phone))) c.phone = cleanPhone;
+    c.updated_at = nowStr();
+  }
+
+  // Avoid duplicate ingestion of identical back-to-back messages
+  const recent = st.messages.filter((m) => m.customer_id === c!.id && m.direction === 'in');
+  const lastIn = recent[recent.length - 1];
+  if (lastIn && lastIn.body === (text || '[صورة منتج]') && lastIn.media_url === (incoming.mediaUrl || '')) {
+    return false;
+  }
+
+  st.messages.push({
+    id: ++st.nextId,
+    customer_id: c.id,
+    direction: 'in',
+    body: text || '[صورة منتج]',
+    media_url: incoming.mediaUrl || '',
+    media_type: incoming.mediaType || (incoming.mediaUrl ? 'image' : 'text'),
+    ai_analysis_json: '',
+    status: 'received',
+    is_ai: 0,
+    created_at: nowStr(),
+  });
+
+  if (st.settings.bot_mode !== 'manual' && c.ai_enabled) {
+    let reply = st.settings.bot_greeting;
+    const cat = st.catalog.find((item) =>
+      `${item.title} ${item.keywords} ${item.sku}`
+        .toLowerCase()
+        .split(/[\s,،]+/)
+        .some((w) => w.length >= 3 && text.toLowerCase().includes(w))
+    );
+    if (/(كم حساب|فاتور|الباقي|المتبقي)/.test(text)) {
+      const sum = customerSummary(st, c.id)!;
+      reply = `🧾 حسابك يا ${c.name} (كيس #${c.bag_number}):\nالإجمالي: ${sum.totals!.total_sar} ر.س (${sum.totals!.total_yer.toLocaleString('en-US')} ر.ي)\nالمدفوع: ${sum.totals!.paid_sar} ر.س\nالمتبقي: *${sum.totals!.remaining_sar} ر.س (${sum.totals!.remaining_yer.toLocaleString('en-US')} ر.ي)* 🌸`;
+    } else if (/(وين طلب|متى توصل|حالة)/.test(text)) {
+      reply = `أهلاً ${c.name} 🌸 طلباتك مسجلة في الكيس رقم #${c.bag_number} وجاري متابعتها وتحديث حالتها أولاً بأول ✨`;
+    } else if (cat) {
+      reply = `أهلاً بكِ يا غالية 🌸\n🛍️ ${cat.title} (${cat.supplier_name})\n💰 السعر: *${cat.sell_sar} ر.س (${cat.sell_yer.toLocaleString('en-US')} ر.ي)*\nردي بـ «اعتمدي» لإضافته لسلتك فوراً ✨`;
+    } else if (/(اعتمد|أضيف|ضيفي)/.test(text)) {
+      reply = `تم تأكيد الإضافة لسلتك يا ${c.name} ✅🌸 (كيس #${c.bag_number})`;
+    }
+
+    const isAuto = st.settings.bot_mode === 'auto';
+    let delivered = false;
+    if (isAuto) {
+      const del = await sendNativeWhatsAppMessage({
+        phone: c.phone,
+        jid: c.jid,
+        contactName: c.name,
+        text: reply,
+      });
+      delivered = del.delivered;
+    }
+
+    st.messages.push({
+      id: ++st.nextId,
+      customer_id: c.id,
+      direction: 'out',
+      body: reply,
+      media_url: '',
+      media_type: 'text',
+      ai_analysis_json: '{}',
+      status: isAuto && delivered ? 'sent' : 'draft',
+      is_ai: 1,
+      created_at: nowStr(),
+    });
+  }
+
+  saveState(st);
+  return true;
+}
+
 export async function handleDemoRequest(url: string, options: RequestInit = {}): Promise<any> {
   const method = (options.method || 'GET').toUpperCase();
   const [pathname, qs] = url.split('?');
@@ -162,19 +275,41 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
   const body = readBody(options);
   const st = loadState();
   const rate = Number(st.settings.sar_to_yer_rate || 530);
+  const onAndroid = isNativeAndroid();
 
-  const waStatus: WhatsAppStatus = {
-    provider: st.settings.whatsapp_provider,
-    status: 'disconnected',
-    qrDataUrl: '',
-    pairingCode: '',
-    phoneInfo: null,
-    lastError:
-      method === 'POST' && (pathname === '/api/whatsapp/connect' || pathname === '/api/whatsapp/pairing-code')
-        ? 'يعمل التطبيق حالياً بوضع الإرسال المباشر عبر واتساب الهاتف. لتشغيل البوت التلقائي 24 ساعة بالربط برقم الهاتف (كود 8 رموز)، أدخل رابط خادم المتجر في خانة الربط أدناه.'
-        : '',
-    botMode: st.settings.bot_mode,
-  };
+  // Route real WhatsApp control endpoints directly to the embedded native phone engine on Android APK!
+  if (onAndroid) {
+    if (pathname === '/api/whatsapp/status') {
+      return await fetchNativeWhatsAppStatus(st.settings.bot_mode);
+    }
+    if (pathname === '/api/whatsapp/pairing-code' && method === 'POST') {
+      return await requestNativePairingCode(String(body.phone || ''), st.settings.bot_mode);
+    }
+    if (pathname === '/api/whatsapp/connect' && method === 'POST') {
+      if (body.phone) {
+        return await requestNativePairingCode(String(body.phone), st.settings.bot_mode);
+      }
+      return await requestNativeQrConnect(st.settings.bot_mode);
+    }
+    if (pathname === '/api/whatsapp/disconnect' && method === 'POST') {
+      return await disconnectNativeWhatsApp(Boolean(body.clearAuth), st.settings.bot_mode);
+    }
+  }
+
+  const waStatus: WhatsAppStatus = onAndroid
+    ? await fetchNativeWhatsAppStatus(st.settings.bot_mode)
+    : {
+        provider: st.settings.whatsapp_provider,
+        status: 'disconnected',
+        qrDataUrl: '',
+        pairingCode: '',
+        phoneInfo: null,
+        lastError:
+          method === 'POST' && (pathname === '/api/whatsapp/connect' || pathname === '/api/whatsapp/pairing-code')
+            ? 'لإصدار كود الربط الفعلي، استخدم تطبيق الأندرويد المثبت على هاتفك أو نسخة الكمبيوتر (أو أدخل رابط المتجر أدناه).'
+            : '',
+        botMode: st.settings.bot_mode,
+      };
 
   if (pathname === '/api/dashboard') {
     const active = st.items.filter((i) => i.status !== 'quoted' && i.status !== 'cancelled');
@@ -292,11 +427,16 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
   const chatSendMatch = pathname.match(/^\/api\/chats\/(\d+)\/send$/);
   if (chatSendMatch && method === 'POST') {
     const cid = Number(chatSendMatch[1]);
+    const cust = st.customers.find((x) => x.id === cid);
+    const text = String(body.body || '');
+    const delivery = onAndroid && cust
+      ? await sendNativeWhatsAppMessage({ phone: cust.phone, jid: cust.jid, contactName: cust.name, text })
+      : { delivered: false, channel: 'direct_launch' };
     const msg: ChatMessage = {
       id: ++st.nextId,
       customer_id: cid,
       direction: 'out',
-      body: body.body || '',
+      body: text,
       media_url: '',
       media_type: 'text',
       ai_analysis_json: '',
@@ -306,7 +446,7 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
     };
     st.messages.push(msg);
     saveState(st);
-    return { ok: true, message: msg, delivery: { delivered: false, channel: 'demo' } };
+    return { ok: true, message: msg, delivery };
   }
 
   if (pathname === '/api/whatsapp/simulate' && method === 'POST') {
@@ -379,12 +519,22 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
   const msgApprove = pathname.match(/^\/api\/messages\/(\d+)\/approve$/);
   if (msgApprove) {
     const m = st.messages.find((x) => x.id === Number(msgApprove[1]));
+    let delivery = { delivered: false, channel: 'direct_launch' };
     if (m) {
       if (body.body) m.body = body.body;
+      const cust = st.customers.find((x) => x.id === m.customer_id);
+      if (onAndroid && cust) {
+        delivery = await sendNativeWhatsAppMessage({
+          phone: cust.phone,
+          jid: cust.jid,
+          contactName: cust.name,
+          text: m.body,
+        });
+      }
       m.status = 'sent';
       saveState(st);
     }
-    return { ok: true };
+    return { ok: true, delivery };
   }
 
   const msgReject = pathname.match(/^\/api\/messages\/(\d+)\/reject$/);
@@ -453,7 +603,10 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
   if (custInvoice && method === 'POST') {
     const sum = customerSummary(st, Number(custInvoice[1]))!;
     const txt = `🧾 فاتورة ${st.settings.store_name} — ${sum.name} (كيس #${sum.bag_number})\nالإجمالي: ${sum.totals!.total_sar} ر.س (${sum.totals!.total_yer.toLocaleString('en-US')} ر.ي)\nالمتبقي: ${sum.totals!.remaining_sar} ر.س (${sum.totals!.remaining_yer.toLocaleString('en-US')} ر.ي)`;
-    return { ok: true, invoiceText: txt, delivery: { delivered: false, channel: 'demo' } };
+    const delivery = onAndroid
+      ? await sendNativeWhatsAppMessage({ phone: sum.phone, jid: sum.jid, contactName: sum.name, text: txt })
+      : { delivered: false, channel: 'direct_launch' };
+    return { ok: true, invoiceText: txt, delivery };
   }
 
   if (pathname === '/api/order-items') {
@@ -673,12 +826,25 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
   const sortMark = pathname.match(/^\/api\/sorter\/mark-sorted\/(\d+)$/);
   if (sortMark && method === 'POST') {
     const it = st.items.find((x) => x.id === Number(sortMark[1]));
+    let delivery = { delivered: false, channel: 'direct_launch' };
     if (it) {
       it.status = 'sorted';
       it.sorted_at = nowStr();
       saveState(st);
+      if (onAndroid && body.notifyCustomer !== false) {
+        const cust = st.customers.find((x) => x.id === it.customer_id);
+        if (cust) {
+          const msg = `🎉 بشرى سارة يا ${cust.name} 🌸\nوصلت قطعتك (${it.title}) وتم فرزها في كيسك رقم #${cust.bag_number} وجاهزة للتسليم ✨`;
+          delivery = await sendNativeWhatsAppMessage({
+            phone: cust.phone,
+            jid: cust.jid,
+            contactName: cust.name,
+            text: msg,
+          });
+        }
+      }
     }
-    return { ok: true, item: it, delivery: { delivery: { delivered: false } } };
+    return { ok: true, item: it, delivery: { delivery } };
   }
 
   return {};

@@ -7,6 +7,9 @@ export interface WhatsAppStatus {
   lastError: string;
   botMode: 'auto' | 'approve' | 'manual';
   lanUrls?: string[];
+  engineReady?: boolean;
+  engineName?: string;
+  notificationGranted?: boolean;
 }
 
 export interface OrderItem {
