@@ -13,6 +13,8 @@ import {
   WifiOff,
   Menu,
   X,
+  Download,
+  Smartphone,
 } from 'lucide-react';
 import { DashboardData } from './types';
 import { apiFetch } from './api';
@@ -24,6 +26,8 @@ import CatalogView from './components/CatalogView';
 import BatchesView from './components/BatchesView';
 import SorterView from './components/SorterView';
 import SettingsView from './components/SettingsView';
+
+const APP_DOWNLOAD_URL = 'https://github.com/mohy4793-commits/My-Smart-Store/archive/refs/heads/main.zip';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
@@ -40,6 +44,23 @@ export default function App() {
   const [tab, setTab] = useState('dashboard');
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  async function handlePwaInstall() {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  }
 
   async function refreshDashboard() {
     try {
@@ -121,8 +142,27 @@ export default function App() {
           })}
         </nav>
 
-        {/* Connection footer pill */}
-        <div className="p-4 border-t border-slate-100">
+        {/* Direct App Download + Connection footer */}
+        <div className="p-4 border-t border-slate-100 space-y-2">
+          <a
+            href={APP_DOWNLOAD_URL}
+            download="My-Smart-Store.zip"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-extrabold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition"
+          >
+            <Download className="w-4 h-4" />
+            <span>تحميل التطبيق مباشرة</span>
+          </a>
+
+          {installPrompt && (
+            <button
+              onClick={handlePwaInstall}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
+            >
+              <Smartphone className="w-4 h-4" />
+              <span>تثبيت على الشاشة الرئيسية</span>
+            </button>
+          )}
+
           <button
             onClick={() => navigate('settings')}
             className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
@@ -149,12 +189,22 @@ export default function App() {
             </div>
             <span className="font-extrabold text-sm">متجري الذكي</span>
           </div>
-          <button
-            onClick={() => setMobileMenu(!mobileMenu)}
-            className="p-2 rounded-xl bg-slate-100 text-slate-700 cursor-pointer"
-          >
-            {mobileMenu ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+          <div className="flex items-center gap-2">
+            <a
+              href={APP_DOWNLOAD_URL}
+              download="My-Smart-Store.zip"
+              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-bold"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>تحميل التطبيق</span>
+            </a>
+            <button
+              onClick={() => setMobileMenu(!mobileMenu)}
+              className="p-2 rounded-xl bg-slate-100 text-slate-700 cursor-pointer"
+            >
+              {mobileMenu ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </header>
 
         {/* Mobile Drawer */}

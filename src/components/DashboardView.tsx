@@ -13,6 +13,7 @@ import {
   Copy,
   AlertCircle,
   Wallet,
+  Download,
 } from 'lucide-react';
 import { DashboardData } from '../types';
 import { apiFetch, fmtSar, fmtYer } from '../api';
@@ -113,6 +114,16 @@ export default function DashboardView({ data, onRefresh, onNavigate }: Props) {
                 </button>
               ))}
             </div>
+
+            {/* Direct App Download Button */}
+            <a
+              href="https://github.com/mohy4793-commits/My-Smart-Store/archive/refs/heads/main.zip"
+              download="My-Smart-Store.zip"
+              className="flex items-center gap-2 bg-slate-900/90 hover:bg-slate-900 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-sm transition"
+            >
+              <Download className="w-4 h-4" />
+              <span>تحميل التطبيق</span>
+            </a>
 
             {/* WhatsApp Status Button */}
             <button

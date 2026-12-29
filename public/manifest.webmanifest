@@ -1,0 +1,19 @@
+{
+  "name": "متجري الذكي",
+  "short_name": "متجري الذكي",
+  "description": "تطبيق إدارة طلبات شي إن والتجار والواتساب بالريال السعودي واليمني",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#faf8f7",
+  "theme_color": "#e11d48",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
