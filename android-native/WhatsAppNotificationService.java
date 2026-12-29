@@ -89,6 +89,22 @@ public class WhatsAppNotificationService extends NotificationListenerService {
         String title = titleCs != null ? titleCs.toString().trim() : "";
         String text = textCs != null ? textCs.toString().trim() : "";
 
+        // Prefer the latest individual message from MessagingStyle EXTRA_MESSAGES when available
+        // so multiple unread messages from the same customer still deliver the newest text.
+        try {
+            android.os.Parcelable[] msgParcelables = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+            if (msgParcelables != null && msgParcelables.length > 0) {
+                android.os.Parcelable last = msgParcelables[msgParcelables.length - 1];
+                if (last instanceof Bundle) {
+                    CharSequence latestText = ((Bundle) last).getCharSequence("text");
+                    if (latestText != null && !latestText.toString().trim().isEmpty()) {
+                        text = latestText.toString().trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
         if (title.isEmpty() || text.isEmpty()) return;
         if (title.equalsIgnoreCase("WhatsApp") || title.equalsIgnoreCase("WhatsApp Business")
                 || title.contains("واتساب")) return;

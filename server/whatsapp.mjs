@@ -25,6 +25,8 @@ class WhatsAppManager {
     this.phoneInfo = null;
     this.lastError = '';
     this.shouldReconnect = false;
+    this.reconnectAttempts = 0;
+    this.recentBotMsgIds = new Set();
   }
 
   getLanUrls() {
@@ -132,6 +134,7 @@ class WhatsAppManager {
         }
         if (connection === 'open') {
           this.status = 'connected';
+          this.reconnectAttempts = 0;
           this.qrDataUrl = '';
           this.pairingCode = '';
           this.lastError = '';
@@ -142,18 +145,25 @@ class WhatsAppManager {
           console.log('[WhatsApp] Connected as:', this.phoneInfo.id);
         } else if (connection === 'close') {
           const code = lastDisconnect?.error?.output?.statusCode;
-          const loggedOut = code === DisconnectReason.loggedOut;
+          const loggedOut = code === DisconnectReason.loggedOut || code === 403;
           this.sock = null;
           this.qrDataUrl = '';
           if (loggedOut) {
             this.status = 'disconnected';
             this.shouldReconnect = false;
+            this.reconnectAttempts = 0;
             this.phoneInfo = null;
             this.pairingCode = '';
-            this.lastError = 'تم تسجيل الخروج من واتساب. يرجى إعادة الربط مجدداً.';
+            this.lastError =
+              code === 403
+                ? 'تم رفض الجلسة من واتساب (403). يرجى تغيير الرقم أو إعادة الربط بعد قليل.'
+                : 'تم تسجيل الخروج من واتساب. يرجى إعادة الربط مجدداً.';
           } else if (this.shouldReconnect) {
             this.status = 'connecting';
-            const delayMs = code === 515 ? 500 : 3000;
+            const delayMs =
+              code === 515 || code === DisconnectReason.restartRequired
+                ? 500
+                : Math.min(30000, 1000 * 2 ** Math.min(this.reconnectAttempts++, 5));
             setTimeout(() => this.connect({ pairingPhone: '' }), delayMs);
           } else {
             this.status = 'disconnected';
@@ -217,10 +227,35 @@ class WhatsAppManager {
 
   async handleIncomingBaileysMessage(msg) {
     if (!msg.message) return;
-    if (msg.key.fromMe) return;
     const remoteJid = msg.key.remoteJid || '';
     // Ignore groups and status broadcasts
     if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') return;
+
+    // Human handoff detection (WACrew pattern): if the store owner replies manually from phone,
+    // record their reply and pause AI for this chat so the bot never interrupts them.
+    if (msg.key.fromMe) {
+      if (msg.key.id && this.recentBotMsgIds.has(msg.key.id)) {
+        this.recentBotMsgIds.delete(msg.key.id);
+        return;
+      }
+      const unwrappedOwn = msg.message.ephemeralMessage?.message || msg.message.viewOnceMessage?.message || msg.message;
+      const ownText =
+        unwrappedOwn.conversation ||
+        unwrappedOwn.extendedTextMessage?.text ||
+        unwrappedOwn.imageMessage?.caption ||
+        '';
+      if (ownText.trim()) {
+        const cleanPhone = normalizePhone(remoteJid);
+        const existing = db.prepare('SELECT * FROM customers WHERE phone = ?').get(cleanPhone);
+        if (existing) {
+          db.prepare(
+            "INSERT INTO messages (customer_id, direction, body, media_type, status, is_ai) VALUES (?, 'out', ?, 'text', 'sent', 0)"
+          ).run(existing.id, ownText.trim());
+          db.prepare("UPDATE customers SET ai_enabled = 0, updated_at = datetime('now','localtime') WHERE id = ?").run(existing.id);
+        }
+      }
+      return;
+    }
 
     const unwrapped = msg.message.ephemeralMessage?.message || msg.message.viewOnceMessage?.message || msg.message;
     let body =
@@ -333,7 +368,14 @@ class WhatsAppManager {
       const jid = customer.jid || `${normalizePhone(customer.phone)}@s.whatsapp.net`;
       await this.sock.sendPresenceUpdate('composing', jid).catch(() => {});
       await new Promise((r) => setTimeout(r, 900));
-      await this.sock.sendMessage(jid, { text });
+      const sent = await this.sock.sendMessage(jid, { text });
+      if (sent?.key?.id) {
+        this.recentBotMsgIds.add(sent.key.id);
+        if (this.recentBotMsgIds.size > 100) {
+          const first = this.recentBotMsgIds.values().next().value;
+          if (first) this.recentBotMsgIds.delete(first);
+        }
+      }
       await this.sock.sendPresenceUpdate('paused', jid).catch(() => {});
       return { delivered: true, channel: 'baileys' };
     }

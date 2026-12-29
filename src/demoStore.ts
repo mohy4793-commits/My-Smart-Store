@@ -148,13 +148,59 @@ function customerSummary(st: DemoState, id: number): Customer | null {
   };
 }
 
-function readBody(options: RequestInit): Record<string, any> {
+function fileToCompressedDataUrl(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src || !file.type.startsWith('image/')) {
+        resolve(src);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 640;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.72));
+            return;
+          }
+        } catch {
+          // fallback to original data url
+        }
+        resolve(src);
+      };
+      img.onerror = () => resolve(src);
+      img.src = src;
+    };
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+}
+
+async function readBody(options: RequestInit): Promise<Record<string, any>> {
   if (!options.body) return {};
   if (options.body instanceof FormData) {
     const obj: Record<string, any> = {};
-    options.body.forEach((v, k) => {
-      if (typeof v === 'string') obj[k] = v;
-    });
+    const entries: Array<[string, FormDataEntryValue]> = [];
+    options.body.forEach((v, k) => entries.push([k, v]));
+    for (const [k, v] of entries) {
+      if (typeof v === 'string') {
+        obj[k] = v;
+      } else if (v instanceof File && v.size > 0) {
+        const dataUrl = await fileToCompressedDataUrl(v);
+        if (dataUrl) {
+          obj.image_url = dataUrl;
+          obj.media_url = dataUrl;
+        }
+      }
+    }
     return obj;
   }
   try {
@@ -220,25 +266,123 @@ export async function ingestIncomingPhoneMessage(incoming: IncomingNativeMessage
   });
 
   if (st.settings.bot_mode !== 'manual' && c.ai_enabled) {
+    const rate = Number(st.settings.sar_to_yer_rate || 530);
     let reply = st.settings.bot_greeting;
+    let analysisObj: Record<string, any> = {};
+    const skuMatch = text.match(/\b(s[a-z]\d{8,14})\b/i);
+    const sheinLinkMatch = text.match(/https?:\/\/[^\s]*shein\.[^\s]+/i);
+    const sizeMatch = text.match(/\b(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL|3[5-9]|4[0-4])\b/i) || text.match(/(سمول|ميديم|لارج|اكس لارج|فري سايز)/i);
+    const colorMatch = text.match(/(أسود|اسود|أبيض|ابيض|بيج|وردي|أحمر|احمر|كحلي|أزرق|ازرق|أخضر|اخضر|بني|رمادي|ذهبي|فضي|موف|عنابي)/i);
+
     const cat = st.catalog.find((item) =>
       `${item.title} ${item.keywords} ${item.sku}`
         .toLowerCase()
         .split(/[\s,،]+/)
         .some((w) => w.length >= 3 && text.toLowerCase().includes(w))
     );
+
     if (/(كم حساب|فاتور|الباقي|المتبقي)/.test(text)) {
       const sum = customerSummary(st, c.id)!;
       reply = `🧾 حسابك يا ${c.name} (كيس #${c.bag_number}):\nالإجمالي: ${sum.totals!.total_sar} ر.س (${sum.totals!.total_yer.toLocaleString('en-US')} ر.ي)\nالمدفوع: ${sum.totals!.paid_sar} ر.س\nالمتبقي: *${sum.totals!.remaining_sar} ر.س (${sum.totals!.remaining_yer.toLocaleString('en-US')} ر.ي)* 🌸`;
     } else if (/(وين طلب|متى توصل|حالة)/.test(text)) {
       reply = `أهلاً ${c.name} 🌸 طلباتك مسجلة في الكيس رقم #${c.bag_number} وجاري متابعتها وتحديث حالتها أولاً بأول ✨`;
+    } else if (/(اعتمد|أضيف|ضيفي|خذيه|سجلي)/.test(text)) {
+      const lastQuoted = [...st.items]
+        .reverse()
+        .find((i) => i.customer_id === c!.id && i.status === 'quoted' && i.unit_sell_sar > 0);
+      if (lastQuoted) {
+        lastQuoted.status = 'confirmed';
+        if (sizeMatch) lastQuoted.size = sizeMatch[1].toUpperCase();
+        if (colorMatch) lastQuoted.color = colorMatch[1];
+        let batch = st.batches.find((b) => b.source_type === lastQuoted.source_type && b.status === 'collecting');
+        if (!batch) {
+          const bNum = st.batches.length + 1;
+          batch = {
+            id: ++st.nextId,
+            name: lastQuoted.source_type === 'shein' ? `دفعة شي إن #${bNum}` : `دفعة التجار #${bNum}`,
+            source_type: lastQuoted.source_type,
+            supplier_name: lastQuoted.supplier_name,
+            status: 'collecting',
+            coupon_discount_sar: 0,
+            extra_shipping_sar: 0,
+            notes: '',
+            created_at: nowStr(),
+            items: [],
+            metrics: { pieces: 0, sortedPieces: 0, totalSellSar: 0, totalSellYer: 0, totalCostSar: 0, netProfitSar: 0, netProfitYer: 0 },
+          };
+          st.batches.unshift(batch);
+        }
+        lastQuoted.batch_id = batch.id;
+        const sum = customerSummary(st, c.id)!;
+        reply = `تم اعتماد وإضافة *${lastQuoted.title}* إلى سلتك يا ${c.name} ✅🌸\n🧾 إجمالي سلتك الآن (${sum.totals!.confirmed_count} قطع): *${sum.totals!.total_sar} ر.س (${sum.totals!.total_yer.toLocaleString('en-US')} ر.ي)*\n🔖 رقم كيسك: *#${c.bag_number}*`;
+      } else {
+        reply = `وصلني تأكيدك يا ${c.name} 🌸 يرجى التأكد من تسعير القطعة أولاً وسنضيفها لسلتك فوراً (كيس #${c.bag_number}) ✨`;
+      }
     } else if (cat) {
-      reply = `أهلاً بكِ يا غالية 🌸\n🛍️ ${cat.title} (${cat.supplier_name})\n💰 السعر: *${cat.sell_sar} ر.س (${cat.sell_yer.toLocaleString('en-US')} ر.ي)*\nردي بـ «اعتمدي» لإضافته لسلتك فوراً ✨`;
-    } else if (/(اعتمد|أضيف|ضيفي)/.test(text)) {
-      reply = `تم تأكيد الإضافة لسلتك يا ${c.name} ✅🌸 (كيس #${c.bag_number})`;
+      const qItem: OrderItem = {
+        id: ++st.nextId,
+        customer_id: c.id,
+        batch_id: null,
+        source_type: 'supplier',
+        supplier_name: cat.supplier_name,
+        title: cat.title,
+        sku: cat.sku,
+        product_url: '',
+        image_url: cat.image_url || incoming.mediaUrl || '',
+        size: sizeMatch ? sizeMatch[1].toUpperCase() : '',
+        color: colorMatch ? colorMatch[1] : '',
+        quantity: 1,
+        original_price_sar: cat.sell_sar,
+        red_price_sar: cat.cost_sar,
+        commission_sar: Number((cat.sell_sar - cat.cost_sar).toFixed(2)),
+        shipping_sar: 0,
+        unit_cost_sar: cat.cost_sar,
+        unit_sell_sar: cat.sell_sar,
+        unit_sell_yer: cat.sell_yer || Math.round(cat.sell_sar * rate),
+        total_sell_sar: cat.sell_sar,
+        total_sell_yer: cat.sell_yer || Math.round(cat.sell_sar * rate),
+        status: 'quoted',
+        sorted_at: null,
+        notes: '',
+        created_at: nowStr(),
+      };
+      st.items.push(qItem);
+      analysisObj = { intent: 'price_inquiry', source_type: 'supplier', quoted_item_id: qItem.id };
+      reply = `أهلاً بكِ يا غالية 🌸\n🛍️ ${cat.title} (${cat.supplier_name})\n💰 السعر: *${qItem.unit_sell_sar} ر.س (${qItem.unit_sell_yer.toLocaleString('en-US')} ر.ي)*\nردي بـ «اعتمدي» لإضافته لسلتك فوراً ✨`;
+    } else if (sheinLinkMatch || skuMatch || incoming.mediaUrl) {
+      const qItem: OrderItem = {
+        id: ++st.nextId,
+        customer_id: c.id,
+        batch_id: null,
+        source_type: 'shein',
+        supplier_name: 'SHEIN',
+        title: skuMatch ? `قطعة شي إن (${skuMatch[1]})` : text.slice(0, 48) || 'منتج من صورة الزبونة',
+        sku: skuMatch ? skuMatch[1] : '',
+        product_url: sheinLinkMatch ? sheinLinkMatch[0] : '',
+        image_url: incoming.mediaUrl || '',
+        size: sizeMatch ? sizeMatch[1].toUpperCase() : '',
+        color: colorMatch ? colorMatch[1] : '',
+        quantity: 1,
+        original_price_sar: 0,
+        red_price_sar: 0,
+        commission_sar: 0,
+        shipping_sar: 0,
+        unit_cost_sar: 0,
+        unit_sell_sar: 0,
+        unit_sell_yer: 0,
+        total_sell_sar: 0,
+        total_sell_yer: 0,
+        status: 'quoted',
+        sorted_at: null,
+        notes: 'بانتظار إدخال السعر الأحمر',
+        created_at: nowStr(),
+      };
+      st.items.push(qItem);
+      analysisObj = { intent: 'price_inquiry', source_type: 'shein', needs_red_price: true, quoted_item_id: qItem.id };
+      reply = `وصلني طلبك يا غالية 🌸 جاري التحقق من السعر الأحمر النهائي وسأرد عليكِ بالسعر بالريال السعودي واليمني خلال لحظات ✨`;
     }
 
-    const isAuto = st.settings.bot_mode === 'auto';
+    const isAuto = st.settings.bot_mode === 'auto' && !analysisObj.needs_red_price;
     let delivered = false;
     if (isAuto) {
       const del = await sendNativeWhatsAppMessage({
@@ -257,7 +401,7 @@ export async function ingestIncomingPhoneMessage(incoming: IncomingNativeMessage
       body: reply,
       media_url: '',
       media_type: 'text',
-      ai_analysis_json: '{}',
+      ai_analysis_json: JSON.stringify(analysisObj),
       status: isAuto && delivered ? 'sent' : 'draft',
       is_ai: 1,
       created_at: nowStr(),
@@ -272,7 +416,7 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
   const method = (options.method || 'GET').toUpperCase();
   const [pathname, qs] = url.split('?');
   const params = new URLSearchParams(qs || '');
-  const body = readBody(options);
+  const body = await readBody(options);
   const st = loadState();
   const rate = Number(st.settings.sar_to_yer_rate || 530);
   const onAndroid = isNativeAndroid();
@@ -473,8 +617,8 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
       customer_id: c.id,
       direction: 'in',
       body: text || '[صورة منتج]',
-      media_url: '',
-      media_type: 'text',
+      media_url: body.media_url || body.image_url || '',
+      media_type: body.media_url || body.image_url ? 'image' : 'text',
       ai_analysis_json: '',
       status: 'received',
       is_ai: 0,

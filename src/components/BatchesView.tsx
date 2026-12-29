@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { Batch } from '../types';
-import { apiFetch, fmtSar, fmtYer, BATCH_STATUS_META, STATUS_META } from '../api';
+import { apiFetch, fmtSar, fmtYer, BATCH_STATUS_META, STATUS_META, copyTextSafe } from '../api';
 
 interface Props {
   onGlobalRefresh: () => void;
@@ -65,7 +65,7 @@ export default function BatchesView({ onGlobalRefresh }: Props) {
     });
     lines.push(`────────────────`);
     lines.push(`إجمالي القطع: ${subItems.reduce((s, i) => s + i.quantity, 0)}`);
-    navigator.clipboard.writeText(lines.join('\n'));
+    copyTextSafe(lines.join('\n'));
     const key = `${batch.id}-${supplierName}`;
     setCopiedId(key);
     setTimeout(() => setCopiedId(''), 2000);

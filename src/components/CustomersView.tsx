@@ -11,6 +11,7 @@ import {
   ShoppingBag,
   Image as ImageIcon,
   CheckCircle2,
+  Download,
 } from 'lucide-react';
 import { Customer, CatalogItem } from '../types';
 import { apiFetch, fmtSar, fmtYer, STATUS_META, openWhatsAppDirect } from '../api';
@@ -28,6 +29,7 @@ export default function CustomersView({ onGlobalRefresh }: Props) {
   // Modals
   const [showAddCust, setShowAddCust] = useState(false);
   const [newCust, setNewCust] = useState({ name: '', phone: '', city: '', notes: '' });
+  const [custError, setCustError] = useState('');
 
   const [showAddItem, setShowAddItem] = useState(false);
   const [itemForm, setItemForm] = useState({
@@ -76,15 +78,44 @@ export default function CustomersView({ onGlobalRefresh }: Props) {
 
   async function handleCreateCustomer(e: React.FormEvent) {
     e.preventDefault();
-    const created = await apiFetch<Customer>('/api/customers', {
-      method: 'POST',
-      body: JSON.stringify(newCust),
-    });
-    setNewCust({ name: '', phone: '', city: '', notes: '' });
-    setShowAddCust(false);
-    await loadAll();
-    setSelectedId(created.id);
-    onGlobalRefresh();
+    setCustError('');
+    try {
+      const created = await apiFetch<Customer>('/api/customers', {
+        method: 'POST',
+        body: JSON.stringify(newCust),
+      });
+      setNewCust({ name: '', phone: '', city: '', notes: '' });
+      setShowAddCust(false);
+      await loadAll();
+      setSelectedId(created.id);
+      onGlobalRefresh();
+    } catch (err: any) {
+      setCustError(err?.message || 'تعذر حفظ الزبونة، تأكد من عدم تكرار رقم الهاتف');
+    }
+  }
+
+  function exportCustomersCsv() {
+    const header = ['رقم الكيس', 'اسم الزبونة', 'رقم الواتساب', 'المدينة', 'عدد القطع', 'الإجمالي (ر.س)', 'الإجمالي (ر.ي)', 'المدفوع (ر.س)', 'المتبقي (ر.س)', 'المتبقي (ر.ي)'];
+    const rows = customers.map((c) => [
+      `#${c.bag_number}`,
+      c.name,
+      c.phone,
+      c.city || '',
+      c.totals?.confirmed_count || 0,
+      c.totals?.total_sar || 0,
+      c.totals?.total_yer || 0,
+      c.totals?.paid_sar || 0,
+      c.totals?.remaining_sar || 0,
+      c.totals?.remaining_yer || 0,
+    ]);
+    const csv = '\uFEFF' + [header, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `my-smart-store-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async function handleAddItem(e: React.FormEvent) {
@@ -168,13 +199,28 @@ export default function CustomersView({ onGlobalRefresh }: Props) {
             لكل زبونة ملف مستقل برقم كيس ثابت، أرشفة لكل صور طلباتها، حساب تلقائي بالريال السعودي واليمني، وسجل عربون ومتبقي
           </p>
         </div>
-        <button
-          onClick={() => setShowAddCust(true)}
-          className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4" />
-          إضافة زبونة جديدة
-        </button>
+        <div className="flex items-center gap-2">
+          {customers.length > 0 && (
+            <button
+              type="button"
+              onClick={exportCustomersCsv}
+              className="flex items-center gap-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              تصدير Excel (CSV)
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setCustError('');
+              setShowAddCust(true);
+            }}
+            className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            إضافة زبونة جديدة
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -446,6 +492,11 @@ export default function CustomersView({ onGlobalRefresh }: Props) {
                 onChange={(e) => setNewCust({ ...newCust, notes: e.target.value })}
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
+              {custError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                  {custError}
+                </div>
+              )}
               <button type="submit" className="w-full bg-rose-600 text-white py-2.5 rounded-xl font-bold text-sm cursor-pointer">
                 حفظ الزبونة وتخصيص رقم كيس لها
               </button>

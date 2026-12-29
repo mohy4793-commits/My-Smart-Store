@@ -15,7 +15,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { SettingsMap, WhatsAppStatus } from '../types';
-import { apiFetch, getServerUrl, setServerUrl, isStaticPreviewMode } from '../api';
+import { apiFetch, getServerUrl, setServerUrl, isStaticPreviewMode, copyTextSafe } from '../api';
 import {
   isNativeAndroid,
   openInstalledWhatsApp,
@@ -356,11 +356,7 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
                       <button
                         type="button"
                         onClick={async () => {
-                          try {
-                            await navigator.clipboard?.writeText(wa.pairingCode!.replace(/-/g, ''));
-                          } catch {
-                            // ignore
-                          }
+                          await copyTextSafe(wa.pairingCode!.replace(/-/g, ''));
                           setCopiedCode(true);
                           setTimeout(() => setCopiedCode(false), 3000);
                           if (onAndroid) {
@@ -379,8 +375,8 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
                       {onAndroid && (
                         <button
                           type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(wa.pairingCode!.replace(/-/g, ''));
+                          onClick={async () => {
+                            await copyTextSafe(wa.pairingCode!.replace(/-/g, ''));
                             setCopiedCode(true);
                             setTimeout(() => setCopiedCode(false), 2000);
                           }}
@@ -502,8 +498,8 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
             </div>
             <button
               type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(wa.lanUrls![0]);
+              onClick={async () => {
+                await copyTextSafe(wa.lanUrls![0]);
                 setCopiedLan(true);
                 setTimeout(() => setCopiedLan(false), 2000);
               }}

@@ -8,12 +8,14 @@ import { extractSheinLinksAndSku, lookupSheinProduct } from './shein.mjs';
 const CONFIRM_REGEX = /(اعتمد|أعتمد|اضيف|أضيف|ضيفي|سجلي|احجزي|خذيه|اطلبي|أطلبي|ابغى هذا|أبغى هذا|اريده|أريده|موافقة|تمام ضيفي|تم اعتمد)/i;
 const BALANCE_REGEX = /(كم حساب|كم الاجمال|كم الإجمال|فاتورت|الفاتور|كم علي|كم الباقي|كم المتبقي|حسابي)/i;
 const STATUS_REGEX = /(وين طلب|فين طلب|متى توصل|متى يوصل|وصلت طلب|حالة الطلب|شحنتي)/i;
-const SIZE_REGEX = /(?:مقاس|size|سايز)?\s*\b(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL|0XL|1XL|35|36|37|38|39|40|41|42|43|44|سمول|ميديم|لارج|اكس لارج|فري سايز)\b/i;
+const SIZE_ASCII_REGEX = /(?:مقاس|size|سايز)?\s*\b(XXS|XS|S|M|L|XL|XXL|2XL|3XL|4XL|0XL|1XL|3[5-9]|4[0-4])\b/i;
+const SIZE_AR_REGEX = /(سمول|ميديم|لارج|اكس لارج|إكس لارج|فري سايز)/i;
 const COLOR_REGEX = /(أسود|اسود|أبيض|ابيض|بيج|وردي|زهري|أحمر|احمر|كحلي|أزرق|ازرق|أخضر|اخضر|بني|رمادي|ذهبي|فضي|موف|بنفسجي|أصفر|اصفر|عنابي|سماوي)/i;
 const QTY_REGEX = /(?:عدد|حبتين|قطعتين|كمية)\s*(\d+)|(\d+)\s*(?:حبة|حبات|قطع|قطعة)/i;
 
 function extractAttributesLocal(text = '') {
-  const sizeMatch = text.match(SIZE_REGEX);
+  const sizeAscii = text.match(SIZE_ASCII_REGEX);
+  const sizeAr = text.match(SIZE_AR_REGEX);
   const colorMatch = text.match(COLOR_REGEX);
   let quantity = 1;
   if (/حبتين|قطعتين|اثنتين|ثنتين/.test(text)) quantity = 2;
@@ -23,7 +25,7 @@ function extractAttributesLocal(text = '') {
     if (qm) quantity = Math.max(1, Number(qm[1] || qm[2] || 1));
   }
   return {
-    size: sizeMatch ? sizeMatch[1].toUpperCase() : '',
+    size: sizeAscii ? sizeAscii[1].toUpperCase() : sizeAr ? sizeAr[1] : '',
     color: colorMatch ? colorMatch[1] : '',
     quantity,
   };
@@ -233,11 +235,25 @@ export async function processCustomerMessage({ customer, body = '', mediaUrl = '
     return { usedGemini, analysis: { intent: 'order_status', ...geminiResult }, replyText, createdItem: null };
   }
 
-  // Case C: Customer confirms adding the last quoted item (or explicitly confirms an item in this message)
+  // Case C: Customer confirms adding the last quoted item (only if already priced > 0!)
   if (intent === 'confirm_order') {
     const lastQuoted = db
-      .prepare("SELECT * FROM order_items WHERE customer_id = ? AND status = 'quoted' ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT * FROM order_items WHERE customer_id = ? AND status = 'quoted' AND unit_sell_sar > 0 ORDER BY id DESC LIMIT 1")
       .get(customer.id);
+
+    if (!lastQuoted) {
+      const unpriced = db
+        .prepare("SELECT * FROM order_items WHERE customer_id = ? AND status = 'quoted' AND unit_sell_sar <= 0 ORDER BY id DESC LIMIT 1")
+        .get(customer.id);
+      if (unpriced) {
+        return {
+          usedGemini,
+          analysis: { intent: 'confirm_order', needs_red_price: true, quoted_item_id: unpriced.id, ...geminiResult },
+          replyText: `وصلني تأكيدك يا ${customer.name} 🌸 جاري اعتماد السعر الأحمر للقطعة (${unpriced.title}) وسأؤكد إضافتها لسلتك فور تسعيرها ✨`,
+          createdItem: null,
+        };
+      }
+    }
 
     if (lastQuoted) {
       const finalSize = size || lastQuoted.size;
