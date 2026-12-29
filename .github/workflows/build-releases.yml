@@ -55,7 +55,8 @@ jobs:
           gomobile init
 
           cd android-engine
-          go get go.mau.fi/whatsmeow@latest modernc.org/sqlite@latest golang.org/x/mobile/bind@latest
+          go get go.mau.fi/whatsmeow@latest modernc.org/sqlite@latest
+          go get -tool golang.org/x/mobile/cmd/gobind@latest
           go mod tidy
           CGO_ENABLED=1 gomobile bind -v -target=android/arm64,android/arm -androidapi 24 -o ../waengine.aar .
           cd ..
