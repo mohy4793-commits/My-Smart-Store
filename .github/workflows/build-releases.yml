@@ -184,19 +184,15 @@ jobs:
       - name: List final binaries
         run: ls -lh release-assets
 
-      - name: Create or update GitHub Release v1.0.0
+      - name: Publish new Latest GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.0"
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" release-assets/My-Smart-Store.apk release-assets/My-Smart-Store-Windows.exe --clobber
-          else
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target main \
-              release-assets/My-Smart-Store.apk \
-              release-assets/My-Smart-Store-Windows.exe \
-              --title "متجري الذكي — الإصدار المباشر (Android APK + Windows EXE)" \
-              --notes "تحميل وتثبيت مباشر لتطبيق متجري الذكي بدون ملفات مضغوطة:
+          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target main --latest \
+            release-assets/My-Smart-Store.apk \
+            release-assets/My-Smart-Store-Windows.exe \
+            --title "متجري الذكي — الإصدار ${TAG}" \
+            --notes "تحميل وتثبيت مباشر لتطبيق متجري الذكي:
           - هواتف أندرويد: My-Smart-Store.apk
-          - الكمبيوتر (ويندوز): My-Smart-Store-Windows.exe (يتضمن ربط واتساب الفعلي بـ QR وقاعدة البيانات المدمجة)"
-          fi
+          - الكمبيوتر (ويندوز): My-Smart-Store-Windows.exe"
