@@ -1,10 +1,12 @@
 export interface WhatsAppStatus {
   provider: 'baileys' | 'cloud_api';
-  status: 'disconnected' | 'connecting' | 'qr_ready' | 'connected';
+  status: 'disconnected' | 'connecting' | 'qr_ready' | 'pairing_code_ready' | 'connected';
   qrDataUrl: string;
+  pairingCode?: string;
   phoneInfo: { id: string; name: string } | null;
   lastError: string;
   botMode: 'auto' | 'approve' | 'manual';
+  lanUrls?: string[];
 }
 
 export interface OrderItem {

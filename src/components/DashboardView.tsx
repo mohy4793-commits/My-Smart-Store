@@ -140,7 +140,7 @@ export default function DashboardView({ data, onRefresh, onNavigate, onOpenDownl
               ) : (
                 <>
                   <QrCode className="w-4 h-4 text-rose-600" />
-                  <span>ربط واتساب بـ QR</span>
+                  <span>ربط واتساب</span>
                 </>
               )}
             </button>

@@ -167,10 +167,11 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
     provider: st.settings.whatsapp_provider,
     status: 'disconnected',
     qrDataUrl: '',
+    pairingCode: '',
     phoneInfo: null,
     lastError:
-      method === 'POST' && pathname === '/api/whatsapp/connect'
-        ? 'لربط واتساب الأعمال بمسح رمز QR يرجى فتح نسخة تطبيق الكمبيوتر (ويندوز) من زر تحميل التطبيق.'
+      method === 'POST' && (pathname === '/api/whatsapp/connect' || pathname === '/api/whatsapp/pairing-code')
+        ? 'يعمل التطبيق حالياً بوضع الإرسال المباشر عبر واتساب الهاتف. لتشغيل البوت التلقائي 24 ساعة بالربط برقم الهاتف (كود 8 رموز)، أدخل رابط خادم المتجر في خانة الربط أدناه.'
         : '',
     botMode: st.settings.bot_mode,
   };
@@ -222,7 +223,12 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
     return out;
   }
 
-  if (pathname === '/api/whatsapp/status' || pathname === '/api/whatsapp/connect' || pathname === '/api/whatsapp/disconnect') {
+  if (
+    pathname === '/api/whatsapp/status' ||
+    pathname === '/api/whatsapp/connect' ||
+    pathname === '/api/whatsapp/pairing-code' ||
+    pathname === '/api/whatsapp/disconnect'
+  ) {
     return waStatus;
   }
 

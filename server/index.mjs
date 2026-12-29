@@ -116,7 +116,21 @@ app.get('/api/whatsapp/status', (req, res) => {
 
 app.post('/api/whatsapp/connect', async (req, res) => {
   try {
-    const status = await whatsappManager.connect();
+    const pairingPhone = String(req.body?.phone || '').trim();
+    const status = await whatsappManager.connect({ pairingPhone });
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/whatsapp/pairing-code', async (req, res) => {
+  try {
+    const phone = String(req.body?.phone || '').replace(/\D+/g, '');
+    if (phone.length < 9) {
+      return res.status(400).json({ error: 'يرجى إدخال رقم الواتساب كاملاً مع رمز الدولة (مثلاً: 967771234567)' });
+    }
+    const status = await whatsappManager.connect({ pairingPhone: phone });
     res.json(status);
   } catch (err) {
     res.status(500).json({ error: err.message });

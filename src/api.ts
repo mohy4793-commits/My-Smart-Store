@@ -1,43 +1,85 @@
 import { handleDemoRequest } from './demoStore';
 
+const SERVER_URL_KEY = 'mss_server_url';
 export let isStaticPreviewMode = false;
 
+export function getServerUrl(): string {
+  try {
+    return (localStorage.getItem(SERVER_URL_KEY) || '').trim().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function setServerUrl(url: string) {
+  const clean = (url || '').trim().replace(/\/+$/, '');
+  try {
+    if (clean) localStorage.setItem(SERVER_URL_KEY, clean);
+    else localStorage.removeItem(SERVER_URL_KEY);
+  } catch {
+    // ignore
+  }
+  isStaticPreviewMode = false;
+}
+
+export function openWhatsAppDirect(phone: string, text: string) {
+  const clean = String(phone || '').replace(/\D+/g, '');
+  const base = clean ? `https://wa.me/${clean}` : 'https://wa.me/';
+  const target = text ? `${base}?text=${encodeURIComponent(text)}` : base;
+  const isNative = typeof window !== 'undefined' && Boolean((window as any).Capacitor?.isNativePlatform?.());
+  if (isNative) {
+    window.location.href = target;
+  } else {
+    window.open(target, '_blank', 'noopener,noreferrer');
+  }
+}
+
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
+  const customBase = getServerUrl();
   const isNativeOrStatic =
     typeof window !== 'undefined' &&
     (window.location.hostname.endsWith('github.io') ||
       window.location.protocol === 'capacitor:' ||
       window.location.protocol === 'file:' ||
       Boolean((window as any).Capacitor?.isNativePlatform?.()));
-  if (isNativeOrStatic || isStaticPreviewMode) {
+
+  if (!customBase && (isNativeOrStatic || isStaticPreviewMode)) {
     isStaticPreviewMode = true;
     return (await handleDemoRequest(url, options)) as T;
   }
 
+  const fullUrl = customBase && url.startsWith('/') ? `${customBase}${url}` : url;
   const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = isFormData
     ? {}
     : { 'Content-Type': 'application/json' };
 
   try {
-    const res = await fetch(url, {
+    const res = await fetch(fullUrl, {
       ...options,
       headers: { ...headers, ...(options.headers as Record<string, string>) },
     });
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      isStaticPreviewMode = true;
-      return (await handleDemoRequest(url, options)) as T;
+      if (!customBase) {
+        isStaticPreviewMode = true;
+        return (await handleDemoRequest(url, options)) as T;
+      }
+      throw new Error('تعذر الاتصال برابط خادم المتجر، تأكد من صحة الرابط');
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.error || `HTTP ${res.status}`);
     }
+    isStaticPreviewMode = false;
     return data as T;
   } catch (err: any) {
     if (err instanceof TypeError) {
-      isStaticPreviewMode = true;
-      return (await handleDemoRequest(url, options)) as T;
+      if (!customBase) {
+        isStaticPreviewMode = true;
+        return (await handleDemoRequest(url, options)) as T;
+      }
+      throw new Error('تعذر الوصول لخادم المتجر، تأكد من اتصالك بالشبكة وتشغيل الخادم');
     }
     throw err;
   }

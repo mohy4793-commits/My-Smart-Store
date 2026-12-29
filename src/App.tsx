@@ -180,7 +180,7 @@ export default function App() {
           >
             <span className="flex items-center gap-2">
               {isConnected ? <Wifi className="w-4 h-4 text-emerald-600" /> : <WifiOff className="w-4 h-4 text-slate-400" />}
-              <span>{isConnected ? 'واتساب متصل ويعمل' : 'ربط واتساب بـ QR'}</span>
+              <span>{isConnected ? 'واتساب متصل ويعمل' : 'ربط واتساب'}</span>
             </span>
           </button>
         </div>
@@ -236,7 +236,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
           {tab === 'dashboard' && (
             <DashboardView
               data={dashboard}
@@ -254,6 +254,32 @@ export default function App() {
           {tab === 'settings' && <SettingsView onGlobalRefresh={refreshDashboard} />}
         </main>
       </div>
+      {/* Native-style Mobile Bottom Navigation Bar */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-slate-200 z-40 px-1 py-1.5 grid grid-cols-5 gap-1 no-print">
+        {[
+          { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
+          { id: 'customers', label: 'الزبونات', icon: Users },
+          { id: 'shein', label: 'شي إن', icon: Calculator },
+          { id: 'sorter', label: 'الفرز', icon: ScanLine },
+          { id: 'settings', label: 'واتساب', icon: Settings },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => navigate(item.id)}
+              className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                active ? 'text-rose-600 bg-rose-50' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="w-5 h-5 mb-0.5" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       <DownloadModal
         open={showDownloadModal}
         onClose={() => setShowDownloadModal(false)}

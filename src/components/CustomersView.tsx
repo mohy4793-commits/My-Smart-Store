@@ -13,7 +13,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { Customer, CatalogItem } from '../types';
-import { apiFetch, fmtSar, fmtYer, STATUS_META } from '../api';
+import { apiFetch, fmtSar, fmtYer, STATUS_META, openWhatsAppDirect } from '../api';
 
 interface Props {
   onGlobalRefresh: () => void;
@@ -151,8 +151,8 @@ export default function CustomersView({ onGlobalRefresh }: Props) {
       if (res.delivery?.delivered) {
         setInvoiceFeedback('تم إرسال الفاتورة بنجاح إلى واتساب الزبونة ✓');
       } else {
-        navigator.clipboard?.writeText(res.invoiceText || '');
-        setInvoiceFeedback('تم حفظ الفاتورة في المحادثة ونسخ نصها للحافظة (اربطي واتساب للإرسال التلقائي المباشر).');
+        openWhatsAppDirect(active.phone, res.invoiceText || '');
+        setInvoiceFeedback('تم فتح محادثة الزبونة في واتساب مع الفاتورة جاهزة للإرسال ✓');
       }
     } finally {
       setSendingInvoice(false);

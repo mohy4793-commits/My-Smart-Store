@@ -10,7 +10,7 @@ import {
   Check,
 } from 'lucide-react';
 import { Customer } from '../types';
-import { apiFetch, fmtSar, fmtYer } from '../api';
+import { apiFetch, fmtSar, fmtYer, openWhatsAppDirect } from '../api';
 
 interface Props {
   onGlobalRefresh: () => void;
@@ -88,11 +88,17 @@ export default function SheinPricerView({ onGlobalRefresh }: Props) {
     await apiFetch('/api/order-items', { method: 'POST', body: fd });
 
     if (andSendQuote && result.suggestedReply) {
-      await apiFetch(`/api/chats/${selectedCustomerId}/send`, {
+      const sendRes = await apiFetch(`/api/chats/${selectedCustomerId}/send`, {
         method: 'POST',
         body: JSON.stringify({ body: result.suggestedReply }),
       });
-      setSavedNotice('تم إرسال التسعير لواتساب الزبونة وحفظه للموافقة التلقائية ✓');
+      if (sendRes?.delivery?.delivered) {
+        setSavedNotice('تم إرسال التسعير لواتساب الزبونة مباشرة ✓');
+      } else {
+        const cust = customers.find((c) => String(c.id) === selectedCustomerId);
+        if (cust) openWhatsAppDirect(cust.phone, result.suggestedReply);
+        setSavedNotice('تم فتح واتساب بالرسالة الجاهزة للإرسال فوراً ✓');
+      }
     } else {
       setSavedNotice('تمت إضافة القطعة إلى سلة الزبونة ودفعة شي إن بنجاح ✓');
     }

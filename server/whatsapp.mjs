@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import makeWASocket, {
+  Browsers,
   useMultiFileAuthState,
   DisconnectReason,
   downloadMediaMessage,
@@ -16,11 +18,31 @@ const logger = pino({ level: 'silent' });
 class WhatsAppManager {
   constructor() {
     this.sock = null;
-    this.status = 'disconnected'; // disconnected | connecting | qr_ready | connected
+    this.status = 'disconnected'; // disconnected | connecting | qr_ready | pairing_code_ready | connected
     this.qrDataUrl = '';
+    this.pairingCode = '';
+    this.pairingPhone = '';
     this.phoneInfo = null;
     this.lastError = '';
     this.shouldReconnect = false;
+  }
+
+  getLanUrls() {
+    const port = Number(process.env.PORT || 3456);
+    const urls = [];
+    try {
+      const nets = os.networkInterfaces();
+      for (const ifaces of Object.values(nets)) {
+        for (const iface of ifaces || []) {
+          if (iface.family === 'IPv4' && !iface.internal) {
+            urls.push(`http://${iface.address}:${port}`);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return urls;
   }
 
   getStatus() {
@@ -29,20 +51,28 @@ class WhatsAppManager {
       provider: settings.whatsapp_provider || 'baileys',
       status: this.status,
       qrDataUrl: this.qrDataUrl,
+      pairingCode: this.pairingCode,
       phoneInfo: this.phoneInfo,
       lastError: this.lastError,
       botMode: settings.bot_mode || 'approve',
+      lanUrls: this.getLanUrls(),
     };
   }
 
-  async connect() {
-    if (this.status === 'connecting' || this.status === 'connected') {
+  async connect({ pairingPhone = '' } = {}) {
+    const cleanPairingPhone = normalizePhone(pairingPhone);
+    if (cleanPairingPhone && this.status !== 'connected') {
+      await this.disconnect(true);
+    } else if (this.status === 'connecting' || this.status === 'connected') {
       return this.getStatus();
     }
+
     this.shouldReconnect = true;
     this.status = 'connecting';
     this.lastError = '';
     this.qrDataUrl = '';
+    this.pairingCode = '';
+    this.pairingPhone = cleanPairingPhone;
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(WA_AUTH_DIR);
@@ -59,18 +89,41 @@ class WhatsAppManager {
         auth: state,
         logger,
         printQRInTerminal: false,
-        browser: ['My Smart Store', 'Chrome', '131.0.0'],
+        browser: cleanPairingPhone ? Browsers.ubuntu('Chrome') : ['My Smart Store', 'Chrome', '131.0.0'],
         syncFullHistory: false,
       });
 
       this.sock = sock;
+      let pairingRequested = false;
 
       sock.ev.on('creds.update', saveCreds);
 
       sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
-        if (qr) {
+
+        // If linking via 8-character Phone Pairing Code (ideal for linking on the SAME phone!)
+        if (cleanPairingPhone && !sock.authState.creds.registered && !pairingRequested && (qr || connection === 'connecting')) {
+          pairingRequested = true;
+          setTimeout(async () => {
+            try {
+              if (!this.sock || this.sock !== sock) return;
+              const rawCode = await sock.requestPairingCode(cleanPairingPhone);
+              const formatted = rawCode ? (rawCode.match(/.{1,4}/g)?.join('-') || rawCode) : '';
+              this.pairingCode = formatted;
+              this.qrDataUrl = '';
+              this.status = 'pairing_code_ready';
+              console.log('[WhatsApp] Pairing code generated for phone:', cleanPairingPhone);
+            } catch (e) {
+              this.lastError = `تعذر إصدار كود الربط: ${e.message}`;
+              this.status = 'disconnected';
+            }
+          }, 1500);
+          return;
+        }
+
+        if (qr && !cleanPairingPhone) {
           this.status = 'qr_ready';
+          this.pairingCode = '';
           try {
             this.qrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
           } catch (e) {
@@ -80,6 +133,7 @@ class WhatsAppManager {
         if (connection === 'open') {
           this.status = 'connected';
           this.qrDataUrl = '';
+          this.pairingCode = '';
           this.lastError = '';
           this.phoneInfo = {
             id: sock.user?.id || '',
@@ -95,10 +149,11 @@ class WhatsAppManager {
             this.status = 'disconnected';
             this.shouldReconnect = false;
             this.phoneInfo = null;
-            this.lastError = 'تم تسجيل الخروج من واتساب. يرجى مسح رمز QR مجدداً.';
+            this.pairingCode = '';
+            this.lastError = 'تم تسجيل الخروج من واتساب. يرجى إعادة الربط مجدداً.';
           } else if (this.shouldReconnect) {
             this.status = 'connecting';
-            setTimeout(() => this.connect(), 3000);
+            setTimeout(() => this.connect({ pairingPhone: '' }), 3000);
           } else {
             this.status = 'disconnected';
           }
@@ -115,6 +170,14 @@ class WhatsAppManager {
           }
         }
       });
+
+      // If pairing phone requested, wait briefly so the HTTP response immediately includes the 8-char code
+      if (cleanPairingPhone) {
+        const deadline = Date.now() + 14000;
+        while (Date.now() < deadline && !this.pairingCode && !this.lastError && this.status !== 'connected') {
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
 
       return this.getStatus();
     } catch (err) {
@@ -137,6 +200,8 @@ class WhatsAppManager {
     this.sock = null;
     this.status = 'disconnected';
     this.qrDataUrl = '';
+    this.pairingCode = '';
+    this.pairingPhone = '';
     this.phoneInfo = null;
     if (clearAuth) {
       try {

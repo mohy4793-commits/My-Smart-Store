@@ -11,7 +11,7 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { OrderItem } from '../types';
-import { apiFetch, fmtSar, fmtYer, STATUS_META } from '../api';
+import { apiFetch, fmtSar, fmtYer, STATUS_META, openWhatsAppDirect } from '../api';
 
 interface Props {
   onGlobalRefresh: () => void;
@@ -123,11 +123,20 @@ export default function SorterView({ onGlobalRefresh }: Props) {
         body: JSON.stringify({ notifyCustomer }),
       });
       playBeep();
+      if (notifyCustomer && !res.delivery?.delivery?.delivered && item.customer_phone) {
+        const remText = item.customer_totals
+          ? `\n💳 المتبقي: ${fmtSar(item.customer_totals.remaining_sar)} (${fmtYer(item.customer_totals.remaining_yer)})`
+          : '';
+        openWhatsAppDirect(
+          item.customer_phone,
+          `بشرى سارة يا ${item.customer_name} 🎉🌸\nوصلت طلبيتك وتم فرزها في الكيس رقم #${item.bag_number} ✅\n🛍️ القطعة: ${item.title}${remText}\nتواصلي معنا لتنسيق الاستلام ✨`
+        );
+      }
       setStatusNotice(
         notifyCustomer
           ? res.delivery?.delivery?.delivered
             ? `تم فرز القطعة في كيس #${item.bag_number} (${item.customer_name}) وإرسال رسالة واتساب «وصل طلبك!» بنجاح ✓`
-            : `تم فرز القطعة في كيس #${item.bag_number} (${item.customer_name}) وحفظ إشعار الوصول في المحادثة ✓`
+            : `تم فرز القطعة في كيس #${item.bag_number} (${item.customer_name}) وفتح واتساب بإشعار الوصول جاهزاً للإرسال ✓`
           : `تم تسجيل الفرز بنجاح — ضعيها في كيس رقم #${item.bag_number} (${item.customer_name}) ✓`
       );
       await loadArrived();

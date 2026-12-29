@@ -12,9 +12,10 @@ import {
   PauseCircle,
   PlayCircle,
   DollarSign,
+  MessageCircle,
 } from 'lucide-react';
 import { Customer, ChatMessage } from '../types';
-import { apiFetch, fmtSar, fmtYer } from '../api';
+import { apiFetch, fmtSar, fmtYer, openWhatsAppDirect } from '../api';
 
 interface Props {
   onGlobalRefresh: () => void;
@@ -79,13 +80,17 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
   async function handleSendManual(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedId || !replyText.trim()) return;
+    const text = replyText.trim();
     setSending(true);
     try {
-      await apiFetch(`/api/chats/${selectedId}/send`, {
+      const res = await apiFetch(`/api/chats/${selectedId}/send`, {
         method: 'POST',
-        body: JSON.stringify({ body: replyText.trim() }),
+        body: JSON.stringify({ body: text }),
       });
       setReplyText('');
+      if (!res?.delivery?.delivered && activeCustomer?.phone) {
+        openWhatsAppDirect(activeCustomer.phone, text);
+      }
       await loadThread(selectedId);
       await loadChats();
     } finally {
@@ -94,10 +99,14 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
   }
 
   async function handleApproveDraft(msgId: number) {
-    await apiFetch(`/api/messages/${msgId}/approve`, {
+    const finalBody = draftEdits[msgId] ?? messages.find((m) => m.id === msgId)?.body ?? '';
+    const res = await apiFetch(`/api/messages/${msgId}/approve`, {
       method: 'POST',
-      body: JSON.stringify({ body: draftEdits[msgId] }),
+      body: JSON.stringify({ body: finalBody }),
     });
+    if (!res?.delivery?.delivered && activeCustomer?.phone && finalBody) {
+      openWhatsAppDirect(activeCustomer.phone, finalBody);
+    }
     if (selectedId) await loadThread(selectedId);
     await loadChats();
     onGlobalRefresh();
@@ -268,26 +277,38 @@ export default function ChatsView({ onGlobalRefresh }: Props) {
                   </div>
                 </div>
 
-                <button
-                  onClick={toggleCustomerAi}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    activeCustomer.ai_enabled
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100'
-                  }`}
-                >
-                  {activeCustomer.ai_enabled ? (
-                    <>
-                      <PauseCircle className="w-4 h-4" />
-                      البوت مفعّل (اضغطي للإيقاف)
-                    </>
-                  ) : (
-                    <>
-                      <PlayCircle className="w-4 h-4" />
-                      البوت متوقف (تدخل يدوي)
-                    </>
+                <div className="flex items-center gap-2">
+                  {activeCustomer.phone && (
+                    <button
+                      type="button"
+                      onClick={() => openWhatsAppDirect(activeCustomer.phone, '')}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      فتح في واتساب
+                    </button>
                   )}
-                </button>
+                  <button
+                    onClick={toggleCustomerAi}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      activeCustomer.ai_enabled
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100'
+                    }`}
+                  >
+                    {activeCustomer.ai_enabled ? (
+                      <>
+                        <PauseCircle className="w-4 h-4" />
+                        البوت مفعّل (اضغطي للإيقاف)
+                      </>
+                    ) : (
+                      <>
+                        <PlayCircle className="w-4 h-4" />
+                        البوت متوقف (تدخل يدوي)
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {/* Messages Feed */}

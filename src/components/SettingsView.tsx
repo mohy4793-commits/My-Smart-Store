@@ -7,9 +7,13 @@ import {
   Trash2,
   CheckCircle2,
   RefreshCw,
+  Smartphone,
+  Copy,
+  Check,
+  Link2,
 } from 'lucide-react';
 import { SettingsMap, WhatsAppStatus } from '../types';
-import { apiFetch } from '../api';
+import { apiFetch, getServerUrl, setServerUrl, isStaticPreviewMode } from '../api';
 
 interface Props {
   onGlobalRefresh: () => void;
@@ -21,6 +25,18 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [waBusy, setWaBusy] = useState(false);
+  const [waErr, setWaErr] = useState('');
+
+  // Pairing mode: phone 8-char code (default — works on the SAME phone without camera!) vs QR code
+  const [linkMethod, setLinkMethod] = useState<'phone' | 'qr'>('phone');
+  const [pairingPhone, setPairingPhone] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLan, setCopiedLan] = useState(false);
+
+  // Optional remote server URL for standalone mobile app syncing
+  const [serverInput, setServerInput] = useState(getServerUrl());
+  const [serverMsg, setServerMsg] = useState('');
+  const [showServerConfig, setShowServerConfig] = useState(Boolean(getServerUrl()));
 
   async function load() {
     const [s, w] = await Promise.all([
@@ -36,11 +52,15 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!wa || (wa.status !== 'connecting' && wa.status !== 'qr_ready')) return;
+    if (!wa || !['connecting', 'qr_ready', 'pairing_code_ready'].includes(wa.status)) return;
     const t = setInterval(async () => {
-      const w = await apiFetch<WhatsAppStatus>('/api/whatsapp/status');
-      setWa(w);
-      if (w.status === 'connected') onGlobalRefresh();
+      try {
+        const w = await apiFetch<WhatsAppStatus>('/api/whatsapp/status');
+        setWa(w);
+        if (w.status === 'connected') onGlobalRefresh();
+      } catch {
+        // ignore transient poll error
+      }
     }, 2500);
     return () => clearInterval(t);
   }, [wa?.status]);
@@ -64,18 +84,51 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
     }
   }
 
-  async function handleWaConnect() {
+  async function handleRequestPairingCode(e: React.FormEvent) {
+    e.preventDefault();
+    setWaErr('');
+    const digits = pairingPhone.replace(/\D+/g, '');
+    if (digits.length < 9) {
+      setWaErr('يرجى إدخال رقم واتساب الأعمال كاملاً مع رمز الدولة بدون علامة + (مثلاً: 967771234567)');
+      return;
+    }
+    setWaBusy(true);
+    try {
+      const w = await apiFetch<WhatsAppStatus>('/api/whatsapp/pairing-code', {
+        method: 'POST',
+        body: JSON.stringify({ phone: digits }),
+      });
+      setWa(w);
+      if (isStaticPreviewMode && !getServerUrl()) {
+        setShowServerConfig(true);
+      }
+      onGlobalRefresh();
+    } catch (err: any) {
+      setWaErr(err.message || 'تعذر إصدار كود الربط');
+    } finally {
+      setWaBusy(false);
+    }
+  }
+
+  async function handleWaConnectQr() {
+    setWaErr('');
     setWaBusy(true);
     try {
       const w = await apiFetch<WhatsAppStatus>('/api/whatsapp/connect', { method: 'POST' });
       setWa(w);
+      if (isStaticPreviewMode && !getServerUrl()) {
+        setShowServerConfig(true);
+      }
       onGlobalRefresh();
+    } catch (err: any) {
+      setWaErr(err.message || 'تعذر بدء الاتصال');
     } finally {
       setWaBusy(false);
     }
   }
 
   async function handleWaDisconnect(clearAuth = false) {
+    setWaErr('');
     setWaBusy(true);
     try {
       const w = await apiFetch<WhatsAppStatus>('/api/whatsapp/disconnect', {
@@ -89,8 +142,22 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
     }
   }
 
+  async function handleSaveServerUrl(e: React.FormEvent) {
+    e.preventDefault();
+    setServerMsg('');
+    setServerUrl(serverInput);
+    try {
+      await load();
+      onGlobalRefresh();
+      setServerMsg(serverInput.trim() ? 'تم الاتصال بخادم المتجر بنجاح ✓ يمكنك الآن إصدار كود الربط بواتساب.' : 'تم التبديل للعمل المحلي على الهاتف.');
+    } catch (err: any) {
+      setServerUrl('');
+      setServerMsg(err.message || 'تعذر الاتصال بالرابط، تأكد من صحته وتشغيل المتجر عليه.');
+    }
+  }
+
   async function handleResetStore() {
-    if (!confirm('هل تريد مسح جميع بيانات الزبونات والطلبات والبدء من الصفر؟ لا يمكن التراجع عن هذه الخطوة.')) return;
+    if (!confirm('هل تريد مسح جميع بيانات الزبائن والطلبات والبدء من الصفر؟ لا يمكن التراجع عن هذه الخطوة.')) return;
     await apiFetch('/api/store/reset', { method: 'POST' });
     setSavedMsg('تمت إعادة ضبط بيانات المتجر بنجاح ✓');
     onGlobalRefresh();
@@ -103,20 +170,20 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
       <div>
         <h1 className="text-xl font-extrabold text-slate-900">إعدادات المتجر وربط واتساب</h1>
         <p className="text-xs text-slate-500">
-          اربط حساب واتساب الأعمال واضبط أسعار الصرف ونسبة العمولة وأسلوب الردود التلقائية
+          اربط حساب واتساب الأعمال بسهولة برقم الهاتف (بدون كاميرا) أو برمز QR، واضبط أسعار الصرف والعمولة
         </p>
       </div>
 
-      {/* WhatsApp Real Connection Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+      {/* WhatsApp Connection Card */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
                 wa.status === 'connected' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-600'
               }`}
             >
-              {wa.status === 'connected' ? <Wifi className="w-6 h-6" /> : <QrCode className="w-6 h-6" />}
+              {wa.status === 'connected' ? <Wifi className="w-6 h-6" /> : <Smartphone className="w-6 h-6" />}
             </div>
             <div>
               <h2 className="font-extrabold text-base text-slate-900">ربط واتساب الأعمال</h2>
@@ -126,13 +193,15 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
                   className={
                     wa.status === 'connected'
                       ? 'text-emerald-600'
-                      : wa.status === 'qr_ready'
+                      : wa.status === 'pairing_code_ready' || wa.status === 'qr_ready'
                       ? 'text-amber-600'
                       : 'text-slate-600'
                   }
                 >
                   {wa.status === 'connected'
                     ? `متصل بنجاح (${wa.phoneInfo?.name || wa.phoneInfo?.id})`
+                    : wa.status === 'pairing_code_ready'
+                    ? 'كود الربط جاهز — أدخله في واتساب الأعمال'
                     : wa.status === 'qr_ready'
                     ? 'بانتظار مسح رمز QR من تطبيق واتساب الأعمال'
                     : wa.status === 'connecting'
@@ -143,65 +212,226 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {wa.status === 'disconnected' && (
+          {wa.status !== 'disconnected' && (
+            <div className="flex flex-wrap gap-2">
               <button
                 disabled={waBusy}
-                onClick={handleWaConnect}
-                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                onClick={() => handleWaDisconnect(false)}
+                className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
               >
-                <QrCode className="w-4 h-4" />
-                توليد رمز QR والربط بواتساب
+                <WifiOff className="w-4 h-4" />
+                فصل مؤقت
               </button>
-            )}
-            {wa.status !== 'disconnected' && (
-              <>
-                <button
-                  disabled={waBusy}
-                  onClick={() => handleWaDisconnect(false)}
-                  className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  <WifiOff className="w-4 h-4" />
-                  فصل مؤقت
-                </button>
-                <button
-                  disabled={waBusy}
-                  onClick={() => handleWaDisconnect(true)}
-                  className="flex items-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-700 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  إلغاء الربط وتغيير الرقم
-                </button>
-              </>
-            )}
-          </div>
+              <button
+                disabled={waBusy}
+                onClick={() => handleWaDisconnect(true)}
+                className="flex items-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-700 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                تغيير الرقم
+              </button>
+            </div>
+          )}
         </div>
 
-        {wa.lastError && (
-          <div className="mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-            {wa.lastError}
+        {/* Link Method Switcher (Phone Pairing Code vs QR Code) */}
+        {wa.status !== 'connected' && (
+          <>
+            <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkMethod('phone');
+                  setWaErr('');
+                }}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                  linkMethod === 'phone' ? 'bg-white text-rose-600 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>الربط برقم الهاتف (للجوال)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkMethod('qr');
+                  setWaErr('');
+                }}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                  linkMethod === 'qr' ? 'bg-white text-rose-600 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <QrCode className="w-4 h-4" />
+                <span>الربط برمز QR (جهاز آخر)</span>
+              </button>
+            </div>
+
+            {linkMethod === 'phone' ? (
+              <div className="space-y-4">
+                <form onSubmit={handleRequestPairingCode} className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    type="tel"
+                    dir="ltr"
+                    placeholder="967771234567"
+                    value={pairingPhone}
+                    onChange={(e) => setPairingPhone(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-mono text-left focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={waBusy}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    {waBusy ? 'جاري إصدار الكود...' : 'إصدار كود الربط (8 رموز)'}
+                  </button>
+                </form>
+
+                {wa.pairingCode && (
+                  <div className="p-5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-center space-y-3">
+                    <div className="text-xs font-bold text-emerald-800">كود الربط الخاص بك (انسخه وأدخله في واتساب):</div>
+                    <div
+                      dir="ltr"
+                      className="text-3xl sm:text-4xl font-black tracking-[0.25em] text-emerald-950 font-mono bg-white py-3 px-4 rounded-xl border border-emerald-200 select-all"
+                    >
+                      {wa.pairingCode}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(wa.pairingCode!.replace(/-/g, ''));
+                        setCopiedCode(true);
+                        setTimeout(() => setCopiedCode(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer"
+                    >
+                      {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      {copiedCode ? 'تم نسخ الكود ✓ افتح واتساب الآن' : 'نسخ كود الربط'}
+                    </button>
+                  </div>
+                )}
+
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs text-slate-700 leading-relaxed">
+                  <div className="font-extrabold text-slate-900">طريقة الربط على نفس الهاتف بدون كاميرا:</div>
+                  <ol className="list-decimal list-inside space-y-1">
+                    <li>أدخل رقم واتساب الأعمال مع رمز الدولة (مثلاً <code>96777...</code> أو <code>9665...</code>) واضغط <strong>إصدار كود الربط</strong>.</li>
+                    <li>انسخ الكود المكوّن من <strong>8 رموز</strong> الذي سيظهر أمامك.</li>
+                    <li>افتح تطبيق <strong>واتساب الأعمال</strong> على نفس هاتفك ← <strong>الأجهزة المرتبطة</strong> ← <strong>ربط جهاز</strong> ← اضغط أسفل الشاشة على <strong>«الربط برقم الهاتف بدلاً من ذلك»</strong>.</li>
+                    <li>ألصق الكود وسيتم الربط فوراً خلال ثوانٍ!</li>
+                  </ol>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {wa.status === 'disconnected' && (
+                  <button
+                    disabled={waBusy}
+                    onClick={handleWaConnectQr}
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    توليد رمز QR للربط من جهاز آخر
+                  </button>
+                )}
+
+                {wa.qrDataUrl && (
+                  <div className="flex flex-col md:flex-row items-center gap-6 p-5 bg-slate-50 rounded-2xl border border-slate-200">
+                    <img src={wa.qrDataUrl} alt="WhatsApp QR Code" className="w-52 h-52 rounded-2xl border-4 border-white shadow-md" />
+                    <div className="space-y-2 text-sm text-slate-700">
+                      <div className="font-extrabold text-slate-900 text-base">خطوات الربط برمز QR:</div>
+                      <ol className="list-decimal list-inside space-y-1.5 text-xs leading-relaxed">
+                        <li>افتح تطبيق <strong>واتساب الأعمال</strong> على هاتف آخر.</li>
+                        <li>اضغط على النقاط الثلاث (⋮) ← <strong>الأجهزة المرتبطة</strong> ← <strong>ربط جهاز</strong>.</li>
+                        <li>امسح رمز QR الظاهر أمامك.</li>
+                      </ol>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {(waErr || wa.lastError) && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold leading-relaxed">
+            {waErr || wa.lastError}
           </div>
         )}
 
-        {wa.qrDataUrl && (
-          <div className="mt-5 flex flex-col md:flex-row items-center gap-6 p-5 bg-slate-50 rounded-2xl border border-slate-200">
-            <img src={wa.qrDataUrl} alt="WhatsApp QR Code" className="w-56 h-56 rounded-2xl border-4 border-white shadow-md" />
-            <div className="space-y-2 text-sm text-slate-700">
-              <div className="font-extrabold text-slate-900 text-base">خطوات ربط واتساب الأعمال:</div>
-              <ol className="list-decimal list-inside space-y-1.5 text-xs leading-relaxed">
-                <li>افتح تطبيق <strong>واتساب الأعمال</strong> على الجوال.</li>
-                <li>اضغط على النقاط الثلاث (⋮) أعلى الشاشة ← <strong>الأجهزة المرتبطة (Linked Devices)</strong>.</li>
-                <li>اضغط <strong>ربط جهاز (Link a Device)</strong> ثم امسح رمز QR الظاهر أمامك.</li>
-                <li>سيبدأ التطبيق فوراً باستقبال رسائل وصور الزبائن والرد عليها حسب إعداداتك.</li>
-              </ol>
+        {/* Standalone Mobile Direct WhatsApp Status */}
+        {isStaticPreviewMode && !getServerUrl() && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs leading-relaxed">
+            <strong>الإرسال المباشر عبر واتساب الهاتف جاهز ويعمل فوراً:</strong> يمكنك إرسال الفواتير والتسعير وإشعارات وصول الطلبات للزبونات بضغطة زر ليفتح واتساب مباشرة برسالة جاهزة، أو ربط التطبيق برابط متجرك أدناه لتفعيل الرد التلقائي 24 ساعة.
+          </div>
+        )}
+
+        {/* Desktop LAN URL Helper for Connecting Phone App on Same Wi-Fi */}
+        {!isStaticPreviewMode && wa.lanUrls && wa.lanUrls.length > 0 && (
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-slate-700">
+              <strong>رابط ربط تطبيق الجوال على نفس الواي فاي:</strong>{' '}
+              <code dir="ltr" className="bg-white px-2 py-0.5 rounded border border-slate-200 font-mono text-slate-900">
+                {wa.lanUrls[0]}
+              </code>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(wa.lanUrls![0]);
+                setCopiedLan(true);
+                setTimeout(() => setCopiedLan(false), 2000);
+              }}
+              className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg font-bold cursor-pointer"
+            >
+              {copiedLan ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedLan ? 'تم النسخ ✓' : 'نسخ الرابط'}
+            </button>
+          </div>
+        )}
+
+        {/* Mobile/Web Optional Store Server Connector (so Android APK can link to cloud/PC live bot!) */}
+        {(isStaticPreviewMode || Boolean(getServerUrl())) && (
+          <div className="pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setShowServerConfig(!showServerConfig)}
+              className="flex items-center gap-1.5 text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+            >
+              <Link2 className="w-4 h-4" />
+              <span>{getServerUrl() ? `متصل بخادم المتجر (${getServerUrl()}) — تعديل الرابط` : 'ربط الهاتف بخادم المتجر (لتشغيل الرد التلقائي 24 ساعة)'}</span>
+            </button>
+
+            {showServerConfig && (
+              <form onSubmit={handleSaveServerUrl} className="mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  أدخل رابط المتجر السحابي أو عنوان جهاز الكمبيوتر على نفس الواي فاي (مثلاً <code>http://192.168.1.5:3456</code>) لمزامنة الزبائن وتفعيل كود الربط بواتساب (8 رموز) مباشرة من هاتفك:
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    dir="ltr"
+                    type="url"
+                    placeholder="http://192.168.1.5:3456"
+                    value={serverInput}
+                    onChange={(e) => setServerInput(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-mono text-left"
+                  />
+                  <button
+                    type="submit"
+                    className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    حفظ والاتصال
+                  </button>
+                </div>
+                {serverMsg && <div className="text-xs font-bold text-emerald-700">{serverMsg}</div>}
+              </form>
+            )}
           </div>
         )}
       </div>
 
       {/* Main Store & Pricing Settings Form */}
       <form onSubmit={handleSave} className="space-y-6">
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
           <h2 className="font-extrabold text-base text-slate-900">إعدادات العملات (الريال السعودي واليمني) والتسعير</h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
