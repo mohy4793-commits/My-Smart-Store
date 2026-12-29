@@ -59,7 +59,7 @@ class WhatsAppManager {
         auth: state,
         logger,
         printQRInTerminal: false,
-        browser: ['Wasita AI', 'Chrome', '131.0.0'],
+        browser: ['My Smart Store', 'Chrome', '131.0.0'],
         syncFullHistory: false,
       });
 

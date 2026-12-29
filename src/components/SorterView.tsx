@@ -74,7 +74,7 @@ export default function SorterView({ onGlobalRefresh }: Props) {
   async function startCamera() {
     setCameraError('');
     try {
-      const scanner = new Html5Qrcode('wasita-barcode-reader');
+      const scanner = new Html5Qrcode('smart-store-barcode-reader');
       scannerRef.current = scanner;
       await scanner.start(
         { facingMode: 'environment' },
@@ -182,7 +182,7 @@ export default function SorterView({ onGlobalRefresh }: Props) {
           </div>
 
           <div
-            id="wasita-barcode-reader"
+            id="smart-store-barcode-reader"
             className={`w-full rounded-2xl overflow-hidden bg-slate-900 transition-all ${
               cameraActive ? 'min-h-[240px]' : 'h-32 flex items-center justify-center'
             }`}

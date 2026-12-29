@@ -162,11 +162,12 @@ export async function processCustomerMessage({ customer, body = '', mediaUrl = '
       ? path.join(UPLOADS_DIR, path.basename(mediaUrl))
       : '';
 
-  // 1. Try Gemini Vision / Multimodal AI if key is configured
-  if (settings.gemini_api_key && settings.gemini_api_key.trim().length > 10) {
+  // 1. Try Gemini Vision / Multimodal AI if key is configured (via .env or settings)
+  const effectiveGeminiKey = (process.env.GEMINI_API_KEY || settings.gemini_api_key || '').trim();
+  if (effectiveGeminiKey.length > 10) {
     try {
       geminiResult = await analyzeWithGemini({
-        apiKey: settings.gemini_api_key.trim(),
+        apiKey: effectiveGeminiKey,
         model: settings.gemini_model || 'gemini-helium',
         customer,
         text,

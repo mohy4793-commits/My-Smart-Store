@@ -43,7 +43,7 @@ function createInitialState(): DemoState {
       whatsapp_provider: 'baileys',
       whatsapp_cloud_token: '',
       whatsapp_cloud_phone_id: '',
-      whatsapp_cloud_verify_token: 'wasita_verify_2026',
+      whatsapp_cloud_verify_token: 'my_smart_store_verify',
       gemini_api_key: '',
       gemini_model: 'gemini-helium',
       bot_greeting:
@@ -170,7 +170,7 @@ export async function handleDemoRequest(url: string, options: RequestInit = {}):
     phoneInfo: null,
     lastError:
       method === 'POST' && pathname === '/api/whatsapp/connect'
-        ? 'يتطلب ربط واتساب المباشر تشغيل خدمة واتساب على الجهاز المضيف (أو خادم المتجر).'
+        ? 'لربط واتساب الأعمال بمسح رمز QR يرجى فتح نسخة تطبيق الكمبيوتر (ويندوز) من زر تحميل التطبيق.'
         : '',
     botMode: st.settings.bot_mode,
   };

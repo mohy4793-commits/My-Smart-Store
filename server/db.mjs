@@ -137,7 +137,7 @@ export const DEFAULT_SETTINGS = {
   whatsapp_provider: 'baileys', // 'baileys' | 'cloud_api'
   whatsapp_cloud_token: '',
   whatsapp_cloud_phone_id: '',
-  whatsapp_cloud_verify_token: 'wasita_verify_2026',
+  whatsapp_cloud_verify_token: 'my_smart_store_verify',
   gemini_api_key: '',
   gemini_model: 'gemini-helium',
   bot_greeting:

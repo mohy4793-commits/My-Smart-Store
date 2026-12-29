@@ -70,7 +70,7 @@ export async function lookupSheinProduct({ url = '', sku = '' }) {
         sku: detectedSku || parsed.sku,
         goodsId: parsed.goodsId,
         error:
-          'طلب موقع شي إن تحققاً أمنياً (CAPTCHA) عند الفحص المباشر. يمكنك استخدام إضافة كروم المرفقة مع التطبيق لجلب السعر الأحمر من متصفحك بضغطة زر، أو إدخال السعر الأحمر يدوياً.',
+          'تعذر جلب السعر تلقائياً من موقع شي إن حالياً. يرجى إدخال السعر الأحمر يدوياً لحساب السعر النهائي فوراً.',
       };
     }
 
@@ -158,7 +158,7 @@ export async function lookupSheinProduct({ url = '', sku = '' }) {
       url: targetUrl,
       sku: detectedSku || parsed.sku,
       goodsId: parsed.goodsId,
-      error: `تعذر جلب صفحة شي إن تلقائياً (${err.name === 'AbortError' ? 'انتهت المهلة' : err.message}). يمكنك إدخال السعر الأحمر يدوياً أو استخدام إضافة كروم.`,
+      error: `تعذر جلب صفحة شي إن تلقائياً (${err.name === 'AbortError' ? 'انتهت المهلة' : err.message}). يمكنك إدخال السعر الأحمر يدوياً لحساب التكلفة فوراً.`,
     };
   } finally {
     clearTimeout(timeout);
