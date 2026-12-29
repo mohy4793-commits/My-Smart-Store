@@ -22,9 +22,10 @@ interface Props {
   data: DashboardData | null;
   onRefresh: () => void;
   onNavigate: (tab: string) => void;
+  onOpenDownload?: () => void;
 }
 
-export default function DashboardView({ data, onRefresh, onNavigate }: Props) {
+export default function DashboardView({ data, onRefresh, onNavigate, onOpenDownload }: Props) {
   const [quickRedPrice, setQuickRedPrice] = useState('');
   const [quickCurr, setQuickCurr] = useState<'SAR' | 'USD'>('SAR');
   const [quickResult, setQuickResult] = useState<any>(null);
@@ -116,14 +117,15 @@ export default function DashboardView({ data, onRefresh, onNavigate }: Props) {
             </div>
 
             {/* Direct App Download Button */}
-            <a
-              href="https://github.com/mohy4793-commits/My-Smart-Store/archive/refs/heads/main.zip"
-              download="My-Smart-Store.zip"
-              className="flex items-center gap-2 bg-slate-900/90 hover:bg-slate-900 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-sm transition"
-            >
-              <Download className="w-4 h-4" />
-              <span>تحميل التطبيق</span>
-            </a>
+            {onOpenDownload && (
+              <button
+                onClick={onOpenDownload}
+                className="flex items-center gap-2 bg-slate-900/90 hover:bg-slate-900 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-sm transition cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>تحميل التطبيق</span>
+              </button>
+            )}
 
             {/* WhatsApp Status Button */}
             <button

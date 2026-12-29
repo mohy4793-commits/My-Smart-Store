@@ -1,0 +1,202 @@
+name: Build & Publish Native Apps (Android APK + Windows EXE)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install Capacitor & create Android project
+        run: |
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure Android permissions, icons, and WebView camera support
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml" node -e '
+            const fs = require("fs");
+            const p = process.env.MANIFEST;
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("android.permission.CAMERA")) {
+              xml = xml.replace(
+                "<application",
+                "    <uses-permission android:name=\"android.permission.CAMERA\" />\n    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n\n    <application"
+              );
+            }
+            fs.writeFileSync(p, xml, "utf8");
+          '
+
+          # Use our clean high-res PNG app icon cleanly across all densities
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
+            if [ -d "$dir" ]; then
+              cp build/icon.png "$dir/ic_launcher.png"
+              cp build/icon.png "$dir/ic_launcher_round.png"
+              cp build/icon.png "$dir/ic_launcher_foreground.png"
+            fi
+          done
+
+          # Grant WebView camera permission requests inside MainActivity
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
+          cat << 'EOF' > "$MAIN_ACT"
+          package com.mysmartstore.app;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.os.Bundle;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, 101);
+                  }
+              }
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {
+                          @Override
+                          public void onPermissionRequest(final PermissionRequest request) {
+                              runOnUiThread(() -> request.grant(request.getResources()));
+                          }
+                      });
+                  }
+              }
+          }
+          EOF
+
+      - name: Generate signing keystore & build signed Release APK
+        run: |
+          keytool -genkeypair -v \
+            -keystore android/app/release.keystore \
+            -alias mysmartstore \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass mystore2026 -keypass mystore2026 \
+            -dname "CN=MySmartStore, OU=Store, O=MySmartStore, L=Sanaa, C=YE"
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+            -Pandroid.injected.signing.store.password=mystore2026 \
+            -Pandroid.injected.signing.key.alias=mysmartstore \
+            -Pandroid.injected.signing.key.password=mystore2026
+
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Built APK: $APK_PATH"
+          cp "$APK_PATH" ../My-Smart-Store.apk
+          ls -lh ../My-Smart-Store.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: My-Smart-Store.apk
+
+  build-windows-exe:
+    name: Build Windows Standalone EXE
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies & build frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Package standalone Windows EXE with Electron
+        shell: pwsh
+        run: |
+          npm install --save-dev --no-audit --no-fund electron@39 electron-builder@26
+          node scripts/prepare-electron-pkg.mjs
+          npx electron-builder --win portable --x64 --publish never
+          Get-ChildItem release-dist -Filter "*.exe"
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: release-dist/My-Smart-Store-Windows.exe
+
+  publish-release:
+    name: Publish Direct Download Release
+    needs: [build-android-apk, build-windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets
+
+      - name: Download Windows EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-exe
+          path: release-assets
+
+      - name: List final binaries
+        run: ls -lh release-assets
+
+      - name: Create or update GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/My-Smart-Store.apk release-assets/My-Smart-Store-Windows.exe --clobber
+          else
+            gh release create "$TAG" \
+              release-assets/My-Smart-Store.apk \
+              release-assets/My-Smart-Store-Windows.exe \
+              --title "متجري الذكي — الإصدار المباشر (Android APK + Windows EXE)" \
+              --notes "تحميل وتثبيت مباشر لتطبيق متجري الذكي بدون ملفات مضغوطة:
+          - هواتف أندرويد: My-Smart-Store.apk
+          - الكمبيوتر (ويندوز): My-Smart-Store-Windows.exe (يتضمن ربط واتساب الفعلي بـ QR وقاعدة البيانات المدمجة)"
+          fi

@@ -1,0 +1,8 @@
+{
+  "appId": "com.mysmartstore.app",
+  "appName": "متجري الذكي",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": true
+  }
+}

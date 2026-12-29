@@ -3,8 +3,13 @@ import { handleDemoRequest } from './demoStore';
 export let isStaticPreviewMode = false;
 
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
-  const isGitHubPages = typeof window !== 'undefined' && window.location.hostname.endsWith('github.io');
-  if (isGitHubPages || isStaticPreviewMode) {
+  const isNativeOrStatic =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.endsWith('github.io') ||
+      window.location.protocol === 'capacitor:' ||
+      window.location.protocol === 'file:' ||
+      Boolean((window as any).Capacitor?.isNativePlatform?.()));
+  if (isNativeOrStatic || isStaticPreviewMode) {
     isStaticPreviewMode = true;
     return (await handleDemoRequest(url, options)) as T;
   }

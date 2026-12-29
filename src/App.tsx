@@ -26,8 +26,7 @@ import CatalogView from './components/CatalogView';
 import BatchesView from './components/BatchesView';
 import SorterView from './components/SorterView';
 import SettingsView from './components/SettingsView';
-
-const APP_DOWNLOAD_URL = 'https://github.com/mohy4793-commits/My-Smart-Store/archive/refs/heads/main.zip';
+import DownloadModal from './components/DownloadModal';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard },
@@ -45,6 +44,13 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
+
+  const isInstalledApp =
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches ||
+      Boolean((window as any).Capacitor?.isNativePlatform?.()) ||
+      /Electron/i.test(navigator.userAgent));
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -144,16 +150,17 @@ export default function App() {
 
         {/* Direct App Download + Connection footer */}
         <div className="p-4 border-t border-slate-100 space-y-2">
-          <a
-            href={APP_DOWNLOAD_URL}
-            download="My-Smart-Store.zip"
-            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-extrabold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition"
-          >
-            <Download className="w-4 h-4" />
-            <span>تحميل التطبيق مباشرة</span>
-          </a>
+          {!isInstalledApp && (
+            <button
+              onClick={() => setShowDownloadModal(true)}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-extrabold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>تحميل التطبيق مباشرة</span>
+            </button>
+          )}
 
-          {installPrompt && (
+          {installPrompt && !isInstalledApp && (
             <button
               onClick={handlePwaInstall}
               className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
@@ -190,14 +197,15 @@ export default function App() {
             <span className="font-extrabold text-sm">متجري الذكي</span>
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href={APP_DOWNLOAD_URL}
-              download="My-Smart-Store.zip"
-              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-bold"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>تحميل التطبيق</span>
-            </a>
+            {!isInstalledApp && (
+              <button
+                onClick={() => setShowDownloadModal(true)}
+                className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>تحميل التطبيق</span>
+              </button>
+            )}
             <button
               onClick={() => setMobileMenu(!mobileMenu)}
               className="p-2 rounded-xl bg-slate-100 text-slate-700 cursor-pointer"
@@ -230,7 +238,12 @@ export default function App() {
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {tab === 'dashboard' && (
-            <DashboardView data={dashboard} onRefresh={refreshDashboard} onNavigate={navigate} />
+            <DashboardView
+              data={dashboard}
+              onRefresh={refreshDashboard}
+              onNavigate={navigate}
+              onOpenDownload={!isInstalledApp ? () => setShowDownloadModal(true) : undefined}
+            />
           )}
           {tab === 'chats' && <ChatsView onGlobalRefresh={refreshDashboard} />}
           {tab === 'customers' && <CustomersView onGlobalRefresh={refreshDashboard} />}
@@ -241,6 +254,12 @@ export default function App() {
           {tab === 'settings' && <SettingsView onGlobalRefresh={refreshDashboard} />}
         </main>
       </div>
+      <DownloadModal
+        open={showDownloadModal}
+        onClose={() => setShowDownloadModal(false)}
+        canInstallPwa={Boolean(installPrompt)}
+        onInstallPwa={handlePwaInstall}
+      />
     </div>
   );
 }

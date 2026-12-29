@@ -741,10 +741,23 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-const PORT = Number(process.env.PORT || 3456);
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n================================================`);
-  console.log(`  🌸 تطبيق متجري الذكي يعمل الآن!`);
-  console.log(`  🌐 على الكمبيوتر: http://localhost:${PORT}`);
-  console.log(`================================================\n`);
-});
+export function startServer(port = Number(process.env.PORT || 3456), host = '0.0.0.0') {
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, host, () => {
+      const addr = server.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+      console.log(`\n================================================`);
+      console.log(`  🌸 تطبيق متجري الذكي يعمل الآن!`);
+      console.log(`  🌐 على الكمبيوتر: http://localhost:${actualPort}`);
+      console.log(`================================================\n`);
+      resolve({ server, port: actualPort });
+    });
+    server.on('error', reject);
+  });
+}
+
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(ROOT_DIR, 'server', 'index.mjs');
+if (isDirectRun) {
+  startServer();
+}

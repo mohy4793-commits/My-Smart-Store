@@ -1,8 +1,10 @@
 # Dependencies
 node_modules/
 
-# Build output
+# Build output & native packaging temp dirs
 dist/
+android/
+release-dist/
 
 # Local database, WhatsApp auth session, and uploaded customer photos (NEVER commit!)
 data/
