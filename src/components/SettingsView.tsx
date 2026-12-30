@@ -11,17 +11,11 @@ import {
   Copy,
   Check,
   Link2,
-  BellRing,
   ExternalLink,
 } from 'lucide-react';
 import { SettingsMap, WhatsAppStatus } from '../types';
 import { apiFetch, getServerUrl, setServerUrl, isStaticPreviewMode, copyTextSafe } from '../api';
-import {
-  isNativeAndroid,
-  openInstalledWhatsApp,
-  requestNotificationAccess,
-  checkNotificationAccess,
-} from '../nativeWhatsApp';
+import { isNativeAndroid, openInstalledWhatsApp } from '../nativeWhatsApp';
 
 interface Props {
   onGlobalRefresh: () => void;
@@ -37,12 +31,11 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
 
   const onAndroid = isNativeAndroid();
 
-  // Pairing mode: phone 8-char code (default — works on the SAME phone without camera!) vs instant notifications vs QR
-  const [linkMethod, setLinkMethod] = useState<'phone' | 'notif' | 'qr'>('phone');
+  // Pairing mode: phone 8-char code (default — works on the SAME phone without camera!) vs QR code
+  const [linkMethod, setLinkMethod] = useState<'phone' | 'qr'>('phone');
   const [pairingPhone, setPairingPhone] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLan, setCopiedLan] = useState(false);
-  const [notifGranted, setNotifGranted] = useState(false);
 
   // Optional remote server URL for desktop/cloud syncing
   const [serverInput, setServerInput] = useState(getServerUrl());
@@ -56,11 +49,6 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
     ]);
     setSettings(s);
     setWa(w);
-    if (typeof w.notificationGranted === 'boolean') {
-      setNotifGranted(w.notificationGranted);
-    } else if (onAndroid) {
-      setNotifGranted(await checkNotificationAccess());
-    }
   }
 
   useEffect(() => {
@@ -154,14 +142,6 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
     }
   }
 
-  async function handleEnableNotifLink() {
-    setWaErr('');
-    await requestNotificationAccess();
-    setTimeout(() => {
-      load().catch(() => {});
-    }, 1200);
-  }
-
   async function handleWaDisconnect(clearAuth = false) {
     setWaErr('');
     setWaBusy(true);
@@ -215,10 +195,10 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
           <div className="flex items-center gap-3">
             <div
               className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                wa.status === 'connected' || notifGranted ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-600'
+                wa.status === 'connected' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-600'
               }`}
             >
-              {wa.status === 'connected' || notifGranted ? <Wifi className="w-6 h-6" /> : <Smartphone className="w-6 h-6" />}
+              {wa.status === 'connected' ? <Wifi className="w-6 h-6" /> : <Smartphone className="w-6 h-6" />}
             </div>
             <div>
               <h2 className="font-extrabold text-base text-slate-900">ربط واتساب الأعمال</h2>
@@ -226,7 +206,7 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
                 الحالة:{' '}
                 <strong
                   className={
-                    wa.status === 'connected' || notifGranted
+                    wa.status === 'connected'
                       ? 'text-emerald-600'
                       : wa.status === 'pairing_code_ready' || wa.status === 'qr_ready'
                       ? 'text-amber-600'
@@ -235,8 +215,6 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
                 >
                   {wa.status === 'connected'
                     ? `متصل بنجاح (${wa.phoneInfo?.name || wa.phoneInfo?.id})`
-                    : notifGranted
-                    ? 'متصل فوراً عبر إشعارات واتساب الأعمال ✓'
                     : wa.status === 'pairing_code_ready'
                     ? 'كود الربط جاهز — انسخه وأدخله في واتساب الأعمال'
                     : wa.status === 'qr_ready'
@@ -271,39 +249,23 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
           )}
         </div>
 
-        {/* Link Method Switcher (Phone 8-Char Code vs Instant Notification Link vs QR Code) */}
+        {/* Link Method Switcher (Phone 8-Char Code vs QR Code) */}
         {wa.status !== 'connected' && (
           <>
-            <div className={`grid ${onAndroid ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 bg-slate-100 p-1 rounded-xl`}>
+            <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
                 onClick={() => {
                   setLinkMethod('phone');
                   setWaErr('');
                 }}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                   linkMethod === 'phone' ? 'bg-white text-rose-600 shadow-xs' : 'text-slate-600'
                 }`}
               >
                 <Smartphone className="w-4 h-4 shrink-0" />
-                <span>كود 8 رموز</span>
+                <span>الربط برقم الهاتف (كود 8 رموز)</span>
               </button>
-
-              {onAndroid && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLinkMethod('notif');
-                    setWaErr('');
-                  }}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
-                    linkMethod === 'notif' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  <BellRing className="w-4 h-4 shrink-0" />
-                  <span>ربط فوري بدون كود</span>
-                </button>
-              )}
 
               <button
                 type="button"
@@ -311,12 +273,12 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
                   setLinkMethod('qr');
                   setWaErr('');
                 }}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                   linkMethod === 'qr' ? 'bg-white text-rose-600 shadow-xs' : 'text-slate-600'
                 }`}
               >
                 <QrCode className="w-4 h-4 shrink-0" />
-                <span>رمز QR</span>
+                <span>رمز QR (جهاز آخر)</span>
               </button>
             </div>
 
@@ -401,46 +363,6 @@ export default function SettingsView({ onGlobalRefresh }: Props) {
                     <li>في <strong>واتساب الأعمال</strong> افتح القائمة (⋮) ← <strong>الأجهزة المرتبطة</strong> ← <strong>ربط جهاز</strong> ← <strong>«الربط برقم الهاتف بدلاً من ذلك»</strong>.</li>
                     <li>ألصق الكود وسيتم الربط الكامل (قراءة الرسائل والصور والرد التلقائي) خلال ثوانٍ!</li>
                   </ol>
-                </div>
-              </div>
-            ) : linkMethod === 'notif' && onAndroid ? (
-              <div className="space-y-4">
-                <div
-                  className={`p-4 rounded-2xl border-2 space-y-3 ${
-                    notifGranted ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-extrabold text-sm text-slate-900">
-                        {notifGranted ? 'الربط الفوري عبر إشعارات واتساب مفعّل ✓' : 'الربط الفوري بدون كود وبدون QR'}
-                      </div>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        يقرأ رسائل واتساب وواتساب الأعمال الواردة على هاتفك فوراً، ويسجّل الزبائن، ويرد عليها تلقائياً عبر نظام الرد السريع الرسمي في أندرويد دون الحاجة لأي كود أو رمز QR.
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleEnableNotifLink}
-                    className={`w-full py-3 px-4 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer ${
-                      notifGranted
-                        ? 'bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                    }`}
-                  >
-                    <BellRing className="w-4 h-4" />
-                    {notifGranted ? 'إدارة صلاحية إشعارات واتساب' : 'تفعيل صلاحية قراءة والرد على إشعارات واتساب الآن'}
-                  </button>
-
-                  {!notifGranted && (
-                    <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-600">
-                      <li>اضغط الزر الأخضر أعلاه لفتح شاشة <strong>الوصول إلى الإشعارات</strong> في هاتفك.</li>
-                      <li>ابحث عن <strong>متجري الذكي</strong> وفعّل المفتاح بجانبه ثم اضغط <strong>سماح</strong>.</li>
-                      <li>ارجع إلى التطبيق وسيبدأ الربط الفوري مع واتساب الأعمال تلقائياً!</li>
-                    </ol>
-                  )}
                 </div>
               </div>
             ) : (

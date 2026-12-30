@@ -58,7 +58,7 @@ jobs:
           go get go.mau.fi/whatsmeow@latest modernc.org/sqlite@latest
           go get -tool golang.org/x/mobile/cmd/gobind@latest
           go mod tidy
-          CGO_ENABLED=1 gomobile bind -v -ldflags="-s -w" -target=android/arm64,android/arm -androidapi 23 -o ../waengine.aar .
+          CGO_ENABLED=1 gomobile bind -v -ldflags="-s -w" -target=android/arm64,android/arm,android/amd64 -androidapi 23 -o ../waengine.aar .
           cd ..
           ls -lh waengine.aar
 
@@ -79,10 +79,13 @@ jobs:
           mkdir -p android/app/libs
           cp waengine.aar android/app/libs/waengine.aar
 
-          GRADLE_FILE="android/app/build.gradle" node -e '
+          GRADLE_FILE="android/app/build.gradle" RUN_NUM="${GITHUB_RUN_NUMBER:-10}" node -e '
             const fs = require("fs");
             const p = process.env.GRADLE_FILE;
+            const runNum = Number(process.env.RUN_NUM || 10);
             let g = fs.readFileSync(p, "utf8");
+            g = g.replace(/versionCode\s+\d+/, "versionCode " + runNum);
+            g = g.replace(/versionName\s+"[^"]+"/, "versionName \"1.0." + runNum + "\"");
             if (!g.includes("useLegacyPackaging")) {
               g = g.replace(
                 "android {",
@@ -110,7 +113,6 @@ jobs:
                   "    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />",
                   "    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_DATA_SYNC\" />",
                   "    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />",
-                  "    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />",
                   "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />",
                   "",
                   "    <queries>",
@@ -144,15 +146,6 @@ jobs:
                   "            android:name=\".WhatsAppForegroundService\"",
                   "            android:exported=\"false\"",
                   "            android:foregroundServiceType=\"dataSync\" />",
-                  "        <service",
-                  "            android:name=\".WhatsAppNotificationService\"",
-                  "            android:label=\"متجري الذكي — ربط واتساب\"",
-                  "            android:permission=\"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE\"",
-                  "            android:exported=\"true\">",
-                  "            <intent-filter>",
-                  "                <action android:name=\"android.service.notification.NotificationListenerService\" />",
-                  "            </intent-filter>",
-                  "        </service>",
                   "    </application>"
                 ].join("\n")
               );
@@ -170,9 +163,9 @@ jobs:
             fi
           done
 
-          # Copy native Java classes (MainActivity, NativeWhatsAppPlugin, WhatsAppForegroundService, WhatsAppNotificationService)
+          # Copy clean native Java classes (NO restricted NotificationListenerService)
           JAVA_DIR=$(dirname "$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)")
-          cp android-native/*.java "$JAVA_DIR/"
+          cp android-native/MainActivity.java android-native/NativeWhatsAppPlugin.java android-native/WhatsAppForegroundService.java "$JAVA_DIR/"
           ls -la "$JAVA_DIR"
 
       - name: Generate signing keystore & build signed Release APK
@@ -240,9 +233,63 @@ jobs:
           name: windows-exe
           path: release-dist/My-Smart-Store-Windows.exe
 
+  verify-apk-on-android-emulator:
+    name: Live Test APK on Real Android 14 Emulator
+    needs: [build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: apk-under-test
+
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install APK, Launch App & Verify Live Embedded whatsmeow Engine in Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            set -e
+            echo "=== 1. Installing My-Smart-Store.apk on Android 14 ==="
+            adb install -r apk-under-test/My-Smart-Store.apk
+            adb logcat -c
+
+            echo "=== 2. Launching com.mysmartstore.app/.MainActivity ==="
+            adb shell am start -W -n com.mysmartstore.app/.MainActivity
+            sleep 6
+
+            echo "=== 3. Checking App Process Alive ==="
+            adb shell pidof com.mysmartstore.app
+
+            echo "=== 4. Testing Live Embedded whatsmeow Engine (127.0.0.1:18456) ==="
+            adb forward tcp:18456 tcp:18456
+            curl -sf http://127.0.0.1:18456/wa/health
+            echo ""
+            curl -sf http://127.0.0.1:18456/wa/status
+            echo ""
+
+            echo "=== 5. Testing Live WhatsApp Server Handshake (/wa/connect) Inside Android 14 ==="
+            curl -sf -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:18456/wa/connect
+            echo ""
+            curl -sf -X POST -H "Content-Type: application/json" -d '{"clearAuth":true}' http://127.0.0.1:18456/wa/disconnect
+            echo ""
+
+            echo "=== 6. Checking Android Logcat for Crashes ==="
+            adb logcat -d | grep -E "MySmartStore|waengine|FATAL EXCEPTION|AndroidRuntime|SIGSYS" | tail -n 30 || true
+
   publish-release:
     name: Publish Direct Download Release
-    needs: [build-android-apk, build-windows-exe]
+    needs: [build-android-apk, verify-apk-on-android-emulator, build-windows-exe]
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
