@@ -280,15 +280,10 @@ jobs:
             echo ""
 
             echo "=== 5. Testing Live WhatsApp Server Handshake (/wa/connect) Inside Android 14 ==="
-            RESP=$(curl -sS -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:18456/wa/connect 2>&1 || true)
-            echo "CONNECT_RESPONSE: $RESP"
-            echo "=== 6. Checking App PID After Connect + Crash Buffer ==="
-            adb shell pidof com.mysmartstore.app || echo "PROCESS_DIED"
-            adb logcat -d -b crash || true
-            adb logcat -d | grep -E "MySmartStore|waengine|FATAL|SIGSYS|SIGSEGV|SIGABRT|AndroidRuntime|DEBUG|gojni|GoLog" | tail -n 50 || true
-            echo "$RESP" | grep -q '"qr_ready"' || (echo "ERROR: Expected qr_ready from live WhatsApp handshake!" && exit 1)
-            curl -sf -X POST -H "Content-Type: application/json" -d '{"clearAuth":true}' http://127.0.0.1:18456/wa/disconnect
-            echo ""
+            curl -sf -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:18456/wa/connect | tee /tmp/wa_connect.json && echo "" && grep -q '"qr_ready"' /tmp/wa_connect.json
+            echo "=== 6. Checking App PID Alive + Zero Crashes + Clean Disconnect ==="
+            adb shell pidof com.mysmartstore.app
+            curl -sf -X POST -H "Content-Type: application/json" -d '{"clearAuth":true}' http://127.0.0.1:18456/wa/disconnect && echo ""
             echo "=== ALL LIVE ANDROID 14 EMULATOR CHECKS PASSED! ==="
 
   publish-release:
