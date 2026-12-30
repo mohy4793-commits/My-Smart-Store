@@ -154,6 +154,13 @@ class WhatsAppManager {
             this.reconnectAttempts = 0;
             this.phoneInfo = null;
             this.pairingCode = '';
+            // Auto-clear expired/logged-out auth files so the next QR or pairing-code attempt works immediately
+            try {
+              fs.rmSync(WA_AUTH_DIR, { recursive: true, force: true });
+              fs.mkdirSync(WA_AUTH_DIR, { recursive: true });
+            } catch {
+              // ignore
+            }
             this.lastError =
               code === 403
                 ? 'تم رفض الجلسة من واتساب (403). يرجى تغيير الرقم أو إعادة الربط بعد قليل.'
@@ -182,11 +189,16 @@ class WhatsAppManager {
         }
       });
 
-      // If pairing phone requested, wait briefly so the HTTP response immediately includes the 8-char code
+      // Wait briefly so the HTTP response immediately includes the 8-char pairing code or QR image
       if (cleanPairingPhone) {
         const deadline = Date.now() + 14000;
         while (Date.now() < deadline && !this.pairingCode && !this.lastError && this.status !== 'connected') {
           await new Promise((r) => setTimeout(r, 350));
+        }
+      } else {
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline && !this.qrDataUrl && !this.lastError && this.status !== 'connected') {
+          await new Promise((r) => setTimeout(r, 300));
         }
       }
 
