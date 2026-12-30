@@ -22,7 +22,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
-	_ "modernc.org/sqlite"
+	_ "github.com/mattn/go-sqlite3"
 )
 
 var digitsOnlyRe = regexp.MustCompile(`[^0-9]+`)
@@ -215,8 +215,8 @@ func (m *engineManager) openClientLocked() (*whatsmeow.Client, error) {
 		return m.client, nil
 	}
 	dbPath := filepath.Join(m.dataDir, "whatsmeow.db")
-	dsn := "file:" + dbPath + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
-	rawDB, err := sql.Open("sqlite", dsn)
+	dsn := "file:" + dbPath + "?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000"
+	rawDB, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite failed: %w", err)
 	}

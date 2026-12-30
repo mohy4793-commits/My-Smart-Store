@@ -55,7 +55,7 @@ jobs:
           gomobile init
 
           cd android-engine
-          go get go.mau.fi/whatsmeow@latest modernc.org/sqlite@latest
+          go get go.mau.fi/whatsmeow@latest github.com/mattn/go-sqlite3@latest
           go get -tool golang.org/x/mobile/cmd/gobind@latest
           go mod tidy
           CGO_ENABLED=1 gomobile bind -v -ldflags="-s -w" -target=android/arm64,android/arm,android/amd64 -androidapi 23 -o ../waengine.aar .
@@ -279,13 +279,14 @@ jobs:
             echo ""
 
             echo "=== 5. Testing Live WhatsApp Server Handshake (/wa/connect) Inside Android 14 ==="
-            curl -sf -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:18456/wa/connect
-            echo ""
+            RESP=$(curl -sS -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:18456/wa/connect || true)
+            echo "CONNECT_RESPONSE: $RESP"
+            echo "=== 6. Checking Android Logcat ==="
+            adb logcat -d | grep -E "MySmartStore|waengine|FATAL|SIGSYS|AndroidRuntime|gojni" | tail -n 35 || true
+            echo "$RESP" | grep -q '"qr_ready"' || (echo "ERROR: Expected qr_ready from live WhatsApp handshake!" && exit 1)
             curl -sf -X POST -H "Content-Type: application/json" -d '{"clearAuth":true}' http://127.0.0.1:18456/wa/disconnect
             echo ""
-
-            echo "=== 6. Checking Android Logcat for Crashes ==="
-            adb logcat -d | grep -E "MySmartStore|waengine|FATAL EXCEPTION|AndroidRuntime|SIGSYS" | tail -n 30 || true
+            echo "=== ALL LIVE ANDROID 14 EMULATOR CHECKS PASSED! ==="
 
   publish-release:
     name: Publish Direct Download Release
