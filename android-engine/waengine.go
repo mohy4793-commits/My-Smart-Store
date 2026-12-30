@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,6 +111,7 @@ func StartServer(dataDir string, port int32) string {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return fmt.Sprintf("mkdir dataDir failed: %v", err)
 	}
+	_ = os.Setenv("TMPDIR", dataDir)
 	mediaDir := filepath.Join(dataDir, "media")
 	_ = os.MkdirAll(mediaDir, 0o755)
 
@@ -174,6 +176,14 @@ func StopServer() {
 
 func (m *engineManager) withCORS(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{
+					"error": fmt.Sprintf("engine panic: %v", rec),
+					"stack": string(debug.Stack()),
+				})
+			}
+		}()
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
@@ -215,7 +225,7 @@ func (m *engineManager) openClientLocked() (*whatsmeow.Client, error) {
 		return m.client, nil
 	}
 	dbPath := filepath.Join(m.dataDir, "whatsmeow.db")
-	dsn := "file:" + dbPath + "?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000"
+	dsn := "file:" + dbPath + "?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000&_temp_store=MEMORY"
 	rawDB, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite failed: %w", err)
